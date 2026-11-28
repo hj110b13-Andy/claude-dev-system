@@ -2,6 +2,18 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.34.0（2026-11-29）
+
+使用者：「剛剛下面又多一段補充，這個也要改，能不能在寫出來給使用者看前就先把所有處理好，確定可以後再一次傳就好了，這樣也不用再補充甚麼的，也不要讓整個回覆看起來很亂。」；中途追加：「『記下來，下一則再提醒』這樣也不對阿，沒有改到我要的點」。
+
+- **查證結果**：Claude Code 沒有能扣住整則回答、檢查完才顯示的 hook——`Stop` 在回答顯示之後；`MessageDisplay` 邊串流邊一批一批處理、只改畫面、Claude 看不到（https://code.claude.com/docs/en/hooks）。0.33.0 只把補段縮短，沒有解決「會補段」本身；同一問題修第二次＝方法錯，改方法。
+- **新工具 `tools/answer-check.py`（送出前檢查）**：會寫到年份／數字／建議的回答先用 Write 寫成暫存草稿，跑 `answer-check.py --file <草稿> --prompt "<問題>"`，照它列的改到通過才送出。檢查都在同一輪、正式回答之前做完，使用者只看到檢查過的那一份。判斷規則直接載入 `hooks/usage_guard.py` 的 `sg_judge`／`sg_reco_judge`（唯一來源，不另寫一份）。
+- **UserPromptSubmit【送出前檢查（hook）】**（取代 0.33.0【查證格式（hook）】）：使用者在問問題或問建議時每題都提醒走草稿檢查（拿掉 20 分鐘節流，否則後面的題目會漏）。
+- **Stop 的查證守門、建議守門、grep 守門不再退回**（退回只能在原回答下面補一段）：判出漏了只記下，使用者下一則訊息時注入【上一則回覆檢查（hook）】（只給 Claude 看、畫面上不多任何一段），這是沒跑草稿檢查時的後備，不是主要做法。驗證守門（改了程式但測試失敗）照舊退回，因為那是回去修程式，不是補格式。
+- 0.33.0 的 `SG_APPEND_RULE`（補段最多 5 行）刪除，已不會補段。
+- 規則：`core.md`「上網查資料」、`web-quick.md`、`web-sources.md` 第 7 節、`workflow.md` hook 標籤表、README 改成「回答只送一次，送出前用 answer-check.py 檢查好」。
+- 測試：`test_hooks.AnswerCheck.test_same_rules_as_stop_guard`、`RecoNudgeAndWebSearch.test_nudge_every_question_asks_for_draft_check`、`test_stop_format_guard_never_blocks_and_feedback_is_silent_next_turn`；`test_hooks_audit.N_MainPaths.test_stop_shape` 改驗 Stop 不輸出、下一則才提醒。
+
 ## 0.33.0（2026-11-28）
 
 使用者：「我發現現在會很常沒用到外掛的那些搜尋工具，還有有時候下面會再多一段補充的文字，看得很亂」。

@@ -1,10 +1,11 @@
 """claude-dev-system 用量守門 hook（通用版；來源：Stock-web tools/claude-setup/usage_guard.py，2026-10-17 抽成跨專案版）。
 
 掛在 7 個事件（安裝器 installer/cds/settings_ops.py 的 HOOK_SPECS 登記）：
-- UserPromptSubmit：用量守門、專案自動化、全域系統對照、專案健康檢查、殘留程序、延後工作、磁碟清理、看板逾時、查證格式（0.33.0）。
+- UserPromptSubmit：用量守門、專案自動化、全域系統對照、專案健康檢查、殘留程序、延後工作、磁碟清理、看板逾時、送出前檢查（0.33.0／0.34.0）、上一則回覆檢查（0.34.0）。
 - PostToolUse：用量守門（每 alertRepeat 秒最多一次）、殘留程序、工具後提醒（改到安裝副本、背景任務巡檢、波及範圍、共用工作目錄）、
   agent 裡的語言提醒、看板逾時。
-- Stop（0.11.8 起）：巡檢排程校正（patrol_sync）＋驗證守門（verify_guard，0.28.0）＋查證守門／建議守門（source_guard），不查用量。
+- Stop（0.11.8 起）：巡檢排程校正（patrol_sync）＋驗證守門（verify_guard，0.28.0，失敗退回）＋查證守門／建議守門（source_guard）與 grep 守門
+  （0.34.0 起只記下、不退回，使用者下一則訊息時注入【上一則回覆檢查（hook）】），不查用量。
 - SessionStart（0.12.0 起）：壓縮／接續後重新開工（compact_msg，含健康檢查、專案自動化、建議開新對話）；agent 自己的壓縮不注入。
 - SubagentStart（0.21.0 起）：派工補充（subagent_brief）。
 - PreToolUse(SubagentHandback)（0.22.0 起）：報告守門（subagent_report_guard）。
@@ -12,7 +13,7 @@
 - SubagentStop（0.22.0 起）：報告守門後備（subagent_stop_guard）。
 會注入的標籤：【用量守門（自動）】【專案自動化（hook）】【全域系統對照（hook）】【專案健康檢查（hook）】【殘留程序（hook）】【延後工作（hook）】
 【磁碟清理（hook）】【看板逾時提醒（自動）】【改到安裝副本（hook）】【背景任務巡檢（hook）】【波及範圍（hook）】【共用工作目錄（hook）】
-【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】【查證格式（hook）】【搜尋工具（hook）】。
+【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】【送出前檢查（hook）】【搜尋工具（hook）】【上一則回覆檢查（hook）】。
 狀態檔都在 <CLAUDE_HOME>/state，JSON 狀態一律經 _atomic_write_json／_save_json_state 寫（鎖＋合併＋原子替換，健檢 HK-01／HK-02）。
 
 用量守門：
@@ -1833,7 +1834,7 @@ def source_guard(payload):
         return {"decision": "block",
                 "reason": "【建議守門（hook）】這則回覆" + reco + "，但沒有逐項標明「已查證（附來源）／未查證」（core.md「先找現成做法」）。"
                           "請把每一項建議、方法、方向標上：〔已查證〕＝附行內連結（引原文就加「意思：」中文整理）；〔未查證〕＝先上網補查，查不到就刪掉或明說查不到。"
-                          "不可把憑印象的做法當成已確認。" + SG_APPEND_RULE + "只補這一次，之後不會再退回。"}
+                          "不可把憑印象的做法當成已確認。"}
     why = sg_judge(prompt, answer)
     if not why:
         return None
@@ -1847,30 +1848,61 @@ def source_guard(payload):
             "reason": "【查證守門（hook）】這則回覆" + why + "，但沒有附來源。請照精簡格式補（web-sources.md 第 7 節）：每個關鍵年份／數字旁附行內連結「（[來源](網址)）」；"
                       "引用原文時原文短引後緊接「意思：」加繁體中文整理；查不到的標〔未附來源〕或刪掉沒把握的數字；推論在句尾標「（推測）」。"
                       "不用另寫「來源」「查證過程」「我的補充／推測」段（使用者要求時才列）。"
-                      "若這些數字不是事實宣稱（例如純概念舉例、你自己算的），只回一行「〔不含待查證事實〕」即可。" + SG_APPEND_RULE + "只補這一次，之後不會再退回。"}
+                      "若這些數字不是事實宣稱（例如純概念舉例、你自己算的），只回一行「〔不含待查證事實〕」即可。"}
 
 
-# 0.33.0：Stop 退回時原回答已經顯示，補的字只能接在下面另成一則——所以要求它短、不重述、不加標題（使用者 2026-11-28「看得很亂」）。
-SG_APPEND_RULE = ("補的內容會接在原回答下面另成一段，所以：不重述原回答、不加「補充」「來源」「更正」之類的標題或前言，"
-                  "只寫要補的那幾項，每項一行（例如「- 第 2 點的 30%：（[來源](網址)）」），最多 5 行。")
-REMIND_RECO_EVERY = 1200  # 自己定的：同一場對話 20 分鐘內不重複提醒查證格式
+# 0.34.0：格式類守門（查證／建議／grep）不在 Stop 退回了。Stop 時原回答已經顯示，退回只能在下面再補一段——使用者 2026-11-29：
+# 「能不能在寫出來給使用者看前就先把所有處理好，確定可以後再一次傳就好了，這樣也不用再補充甚麼的」。官方沒有能扣住整則回答的事件
+# （MessageDisplay 是邊串流邊一批一批處理、只改畫面；Stop 在回答完之後：code.claude.com/docs/en/hooks）。所以改成：寫之前先提醒（reco_prompt_msg），
+# Stop 判出漏了就記下（defer_feedback），使用者下一則訊息時注入（deferred_feedback_msg），畫面上不多任何一段。驗證守門（測試失敗）照舊退回。
+FB_KEEP_SEC = 6 * 3600  # 自己定的：超過 6 小時沒下一則訊息就丟掉，不拿舊事提醒
 
 
-def reco_prompt_msg(payload, st, now=None):
-    """UserPromptSubmit：使用者在問建議／做法時先提醒查證格式，讓第一次就寫對、不用等 Stop 退回再補一段。"""
-    prompt = payload.get("prompt") or ""
-    if not sg_enabled() or sg_is_auto(prompt) or not sg_asks_reco(prompt):
-        return None
-    now = time.time() if now is None else now
+def defer_feedback(payload, out, now=None):
+    """把 Stop 守門的判定存起來，不退回。"""
+    reason = str((out or {}).get("reason") or "")
+    if not reason:
+        return
+    head = reason.split("。")[0].replace("這則回覆", "上一則回覆", 1).replace("這一輪", "上一輪", 1)
+    st = _pa_load()
+    fb = st.setdefault("feedback", {})
+    fb[str(payload.get("session_id") or "-")] = {"head": head, "at": time.time() if now is None else now}
+    while len(fb) > REMIND_KEEP_SESSIONS:
+        fb.pop(next(iter(fb)))
+    _pa_save(st)
+
+
+def deferred_feedback_msg(payload, st, now=None):
+    """UserPromptSubmit：上一則回覆有漏，提醒這一則寫對；不回頭補、不提起。"""
+    fb = st.get("feedback")
     sid = str(payload.get("session_id") or "-")
-    seen = st.setdefault("recoNudge", {})
-    if sid in seen and now - float(seen.get(sid) or 0) < REMIND_RECO_EVERY:
+    if not isinstance(fb, dict) or sid not in fb:
         return None
-    seen[sid] = now
-    while len(seen) > REMIND_KEEP_SESSIONS:
-        seen.pop(next(iter(seen)))
-    return ("【查證格式（hook）】這題在問建議／做法：回答裡每一項建議、方法直接標〔已查證〕（附行內連結）或〔未查證〕，數字旁附來源；"
-            "要查就用 `websearch.py`。一次寫對，送出後就不會被退回、在下面多補一段。")
+    rec = fb.pop(sid) or {}
+    now = time.time() if now is None else now
+    if now - float(rec.get("at") or 0) > FB_KEEP_SEC:
+        return None
+    return ("【上一則回覆檢查（hook）】" + str(rec.get("head") or "").split("】")[-1] + "。"
+            "不要回頭補上一則、也不要提起這件事；這則回覆送出前先自己檢查好：數字旁附行內來源、建議逐項標〔已查證〕／〔未查證〕、"
+            "websearch.py 截斷的結果先 --grep 再下「查不到」。唯一例外：上一則的結論是錯的（例如寫查不到其實有），在這則開頭用一句話更正。")
+
+
+CHECK_CMD = "py -3 ~/.claude/claude-dev-system/tools/answer-check.py --file <草稿檔> --prompt \"<使用者的問題>\""
+
+
+def reco_prompt_msg(payload, st=None, now=None):
+    """UserPromptSubmit：使用者在問問題／問建議時，要求回答先寫成草稿、跑 answer-check.py 通過才送出（0.34.0）。
+    每題都提醒（0.33.0 的 20 分鐘節流拿掉：後面的題目沒提醒就會跳過檢查）。st、now 保留給呼叫端，不再使用。"""
+    prompt = sg_clean_prompt(payload.get("prompt") or "")
+    if not sg_enabled() or sg_is_auto(prompt):
+        return None
+    reco = sg_asks_reco(prompt)
+    if not reco and not any(q in prompt for q in SG_QUESTION):
+        return None
+    what = "數字旁附行內來源、每項建議標〔已查證〕／〔未查證〕" if reco else "年份或帶單位的數字旁附行內來源（不是事實宣稱就末尾加〔不含待查證事實〕）"
+    return ("【送出前檢查（hook）】這題的回答若會寫到年份、數字" + ("或建議、做法" if reco else "") + "：先用 Write 把完整回答寫成暫存草稿，跑 `"
+            + CHECK_CMD + "`，照它列的改到通過，才把草稿內容當正式回答送出（" + what + "）。"
+            "回答只送一次，送出後不補段。純聊天、沒有數字的短回答不用跑。")
 
 
 # 0.33.0：內建 WebSearch 起手時擋一次，改走 websearch.py（使用者 2026-11-28：「現在會很常沒用到外掛的那些搜尋工具」）。
@@ -2459,9 +2491,13 @@ def main():
             event = ""
     if event == "Stop":  # 查證守門：只看回覆，不查用量
         patrol_sync(payload)
-        out = verify_guard(payload) or grep_guard(payload) or source_guard(payload)
-        if out:
+        out = verify_guard(payload)
+        if out:  # 測試失敗：退回去修程式（是工作不是補格式，照舊）
             _emit(out, event)
+            return
+        out = grep_guard(payload) or source_guard(payload)
+        if out:  # 0.34.0：格式類只記下，下一則訊息再提醒，不在原回答下面多補一段
+            defer_feedback(payload, out)
         return
     if event == "PreToolUse":  # 0.22.0：SubagentHandback（agent 交報告）；0.33.0：WebSearch（改走 websearch.py）
         if payload.get("tool_name") == "SubagentHandback":
@@ -2560,7 +2596,7 @@ def main():
         sid = payload.get("session_id")
         extra = [proc_msg(hook_cwd, sid, st, now)]
         if event == "UserPromptSubmit":
-            extra += [deferred_msg(hook_cwd, sid, st, now), temp_msg(hook_cwd, st, now), reco_prompt_msg(payload, st, now)]
+            extra += [deferred_msg(hook_cwd, sid, st, now), temp_msg(hook_cwd, st, now), deferred_feedback_msg(payload, st, now), reco_prompt_msg(payload, st, now)]
         if json.dumps(st, sort_keys=True) != before:  # 沒變就不寫檔
             _pa_save(st)
         msgs.extend(m for m in extra if m)

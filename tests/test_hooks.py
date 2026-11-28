@@ -919,9 +919,6 @@ class RecoGuard(unittest.TestCase):
         self.assertIsNone(ug.sg_reco_judge(self.LONG + "方案 1：加一個檢查。", q))
         self.assertTrue(ug.sg_is_auto("This session is being continued from a previous conversation that ran out of context."))
 
-    def test_block_reason_asks_for_short_append(self):
-        self.assertIn("不重述原回答", ug.SG_APPEND_RULE)
-        self.assertIn("最多 5 行", ug.SG_APPEND_RULE)
 
 
 class RecoNudgeAndWebSearch(unittest.TestCase):
@@ -941,13 +938,27 @@ class RecoNudgeAndWebSearch(unittest.TestCase):
     def restore(self):
         ug.STATE_DIR, ug.PA_STATE, ug.SG_LOCAL = self._saved
 
-    def test_nudge_only_for_advice_and_throttled(self):
-        st = {}
-        self.assertIsNone(ug.reco_prompt_msg({"prompt": "還在跑嗎", "session_id": "s"}, st, now=1000))
-        self.assertIn("已查證", ug.reco_prompt_msg({"prompt": "你建議怎麼做？", "session_id": "s"}, st, now=1000))
-        self.assertIsNone(ug.reco_prompt_msg({"prompt": "哪個方法好？", "session_id": "s"}, st, now=1500), "20 分鐘內不重複")
-        self.assertIsNotNone(ug.reco_prompt_msg({"prompt": "哪個方法好？", "session_id": "s"}, st, now=1000 + ug.REMIND_RECO_EVERY))
-        self.assertIsNotNone(ug.reco_prompt_msg({"prompt": "哪個方法好？", "session_id": "t"}, st, now=1500), "別的對話各自算")
+    def test_nudge_every_question_asks_for_draft_check(self):
+        # 0.34.0：每題都提醒（不節流），要求草稿先跑 answer-check.py
+        self.assertIsNone(ug.reco_prompt_msg({"prompt": "把報告整理成三段", "session_id": "s"}))
+        m = ug.reco_prompt_msg({"prompt": "你建議怎麼做？", "session_id": "s"})
+        self.assertIn("answer-check.py", m)
+        self.assertIn("已查證", m)
+        self.assertIsNotNone(ug.reco_prompt_msg({"prompt": "哪個方法好？", "session_id": "s"}), "同一場對話下一題照樣提醒")
+        q = ug.reco_prompt_msg({"prompt": "台北 101 幾公尺？", "session_id": "s"})
+        self.assertIn("answer-check.py", q)
+        self.assertNotIn("已查證", q, "只問事實不提建議格式")
+        self.assertIsNone(ug.reco_prompt_msg({"prompt": "<task-notification>done?</task-notification>", "session_id": "s"}))
+
+    def test_stop_format_guard_never_blocks_and_feedback_is_silent_next_turn(self):
+        ug.defer_feedback({"session_id": "s"}, {"reason": "【建議守門（hook）】這則回覆提出了建議／方案，但沒有標。其餘"}, now=100)
+        st = ug._pa_load()
+        m = ug.deferred_feedback_msg({"session_id": "s"}, st, now=200)
+        self.assertIn("上一則回覆提出了建議", m)
+        self.assertIn("不要回頭補", m)
+        self.assertIsNone(ug.deferred_feedback_msg({"session_id": "s"}, st, now=300), "只提醒一次")
+        ug.defer_feedback({"session_id": "s"}, {"reason": "x。"}, now=0)
+        self.assertIsNone(ug.deferred_feedback_msg({"session_id": "s"}, ug._pa_load(), now=ug.FB_KEEP_SEC + 1), "太舊的不提")
 
     def test_websearch_denied_once_then_allowed(self):
         p = {"tool_name": "WebSearch", "session_id": "s"}
@@ -961,6 +972,33 @@ class RecoNudgeAndWebSearch(unittest.TestCase):
         self.assertIsNone(ug.websearch_guard({"tool_name": "WebSearch", "session_id": "s2"}, script=str(self.script)))
         self.assertIsNone(ug.websearch_guard({"tool_name": "WebSearch", "session_id": "s3"}, script=str(self.tmp / "nope.py")))
         self.assertIsNone(ug.websearch_guard({"tool_name": "WebFetch", "session_id": "s4"}, script=str(self.script)))
+
+
+class AnswerCheck(unittest.TestCase):
+    """0.34.0：回答送出前的草稿檢查，與 Stop 守門同一套規則。"""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("answer_check", REPO / "tools" / "answer-check.py")
+        cls.ac = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.ac)
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def run_file(self, text, prompt=None):
+        f = self.tmp / "d.md"
+        f.write_text(text, encoding="utf-8")
+        return self.ac.main(["--file", str(f)] + (["--prompt", prompt] if prompt else []))
+
+    def test_same_rules_as_stop_guard(self):
+        long = "說明" * 120
+        self.assertEqual(self.run_file(long + "我建議先改門檻，2024 年漲了 30%。", "你建議怎麼做？"), 1)
+        self.assertEqual(len(self.ac.check(long + "我建議先改門檻，2024 年漲了 30%。", None, ug)), 2, "沒給問題就兩項都查")
+        self.assertEqual(self.run_file(long + "我建議先改門檻〔已查證〕（[來源](https://x.y)），2024 年漲了 30%（[來源](https://x.y)）。", "你建議怎麼做？"), 0)
+        self.assertEqual(self.run_file(long + "方案 1：加檢查，30%。", "同意"), 0, "不是問句也不是問建議：照守門規則放行")
+        self.assertEqual(self.ac.main(["--file", str(self.tmp / "none.md")]), 2)
 
 
 if __name__ == "__main__":

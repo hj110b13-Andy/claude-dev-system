@@ -676,9 +676,10 @@ class N_MainPaths(HookCase):
                 {"type": "assistant", "message": {"model": "m", "content": [{"type": "text", "text": "說明" * 120 + "2004 年完工，508 公尺。"}]}}]
         tp.write_text(chr(10).join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
         out = self.run_main({"hook_event_name": "Stop", "session_id": "s", "transcript_path": str(tp), "stop_hook_active": False})
-        self.assertEqual(set(out), {"decision", "reason"})
-        self.assertEqual(out["decision"], "block")
-        self.assertIn("【查證守門（hook）】", out["reason"])
+        self.assertIsNone(out, "0.34.0：格式類守門不在 Stop 退回（退回只能在原回答下面補一段）")
+        nxt = self.ctx(self.run_main(dict(self.ups(), session_id="s")))
+        self.assertIn("【上一則回覆檢查（hook）】", nxt, "改在下一則訊息時提醒")
+        self.assertIn("含 1 個年份", nxt)
         self.assertIsNone(self.run_main({"hook_event_name": "Stop", "transcript_path": str(tp), "stop_hook_active": True}))
 
     def agent_files(self, aid="a1", prompt="do it", tools=()):
