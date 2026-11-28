@@ -874,28 +874,29 @@ class SubagentReportGuard(unittest.TestCase):
             from cds import settings_ops
         finally:
             sys.path.pop(0)
-        self.assertIn(("PreToolUse", "SubagentHandback"), settings_ops.HOOK_SPECS)
+        self.assertIn(("PreToolUse", "SubagentHandback|WebSearch"), settings_ops.HOOK_SPECS)
         s, _ = settings_ops.add_hooks({}, "py -3 x.py # claude-dev-system")
-        self.assertEqual(s["hooks"]["PreToolUse"][0]["matcher"], "SubagentHandback")
+        self.assertEqual(s["hooks"]["PreToolUse"][0]["matcher"], "SubagentHandback|WebSearch")
         self.assertIn(("SubagentStop", None), settings_ops.HOOK_SPECS)
 
 
 class RecoGuard(unittest.TestCase):
     """0.19.0：建議沒標已查證／未查證要退回；「不含待查證事實」不能蓋過研究結論。"""
     LONG = "說明" * 120
+    ASK = "你建議怎麼做？"
 
     def test_descriptive_or_negated_mentions_are_not_recommendations(self):
         # 0.24.0：敘述句、否定句裡的「建議」不算提建議
         for text in ("主對話的壓縮計數被加到 3，會誤建議你開新對話。", "壓縮滿 3 次 hook 會建議開新對話。", "這個做法不建議改。", "系統的建議方向已寫在文件。"):
-            self.assertIsNone(ug.sg_reco_judge(self.LONG + text), text)
+            self.assertIsNone(ug.sg_reco_judge(self.LONG + text, self.ASK), text)
         for text in ("我建議先修第 1 項。", "建議你改用新的指令。", "我會建議把門檻調低。", "方案 1：加一個檢查。"):
-            self.assertEqual(ug.sg_reco_judge(self.LONG + text), "提出了建議／方案", text)
+            self.assertEqual(ug.sg_reco_judge(self.LONG + text, self.ASK), "提出了建議／方案", text)
 
     def test_reco_needs_verification_labels(self):
-        self.assertIsNotNone(ug.sg_reco_judge(self.LONG + "我的建議：改用時間序列動能、市況切換模型。"))
-        self.assertIsNone(ug.sg_reco_judge(self.LONG + "我的建議：改用時間序列動能（已查證：MOP 2012）、市況切換模型（未查證）。"))
-        self.assertIsNone(ug.sg_reco_judge(self.LONG + "已推送部署，測試全過。"))
-        self.assertIsNone(ug.sg_reco_judge(self.LONG + "我的建議```code```"), "程式工作不擋")
+        self.assertIsNotNone(ug.sg_reco_judge(self.LONG + "我的建議：改用時間序列動能、市況切換模型。", self.ASK))
+        self.assertIsNone(ug.sg_reco_judge(self.LONG + "我的建議：改用時間序列動能（已查證：MOP 2012）、市況切換模型（未查證）。", self.ASK))
+        self.assertIsNone(ug.sg_reco_judge(self.LONG + "已推送部署，測試全過。", self.ASK))
+        self.assertIsNone(ug.sg_reco_judge(self.LONG + "我的建議```code```", self.ASK), "程式工作不擋")
 
     def test_skip_mark_not_for_research_claims(self):
         q = "這樣有用嗎？"
@@ -903,6 +904,63 @@ class RecoGuard(unittest.TestCase):
         self.assertIsNotNone(ug.sg_judge(q, self.LONG + "2008 年跌了 32%。〔不含待查證事實〕"))
         self.assertIsNone(ug.sg_judge(q, self.LONG + "我算的：多 2.5%。〔不含待查證事實〕"))
         self.assertIsNone(ug.sg_judge(q, self.LONG + "研究顯示多 2.5%。來源：https://x.y"))
+
+    def test_reco_only_when_user_asks_for_advice(self):
+        # 0.33.0：log 裡被退回的「還在跑嗎」「同意」「送出了，你確認看看」都不是在問建議
+        ans = self.LONG + "方案 1：加一個檢查。下一輪改用新門檻。"
+        for q in ("還在跑嗎?還是跑完了?", "同意", "送出了，你確認看看", "Oracle API 金鑰是幹嘛的?", "可以繼續做待辦", None):
+            self.assertIsNone(ug.sg_reco_judge(ans, q), q)
+        for q in ("你是否建議做?或是怎麼做來整合進該專案。", "哪個方法比較好？", "幫我改良這個流程"):
+            self.assertIsNotNone(ug.sg_reco_judge(ans, q), q)
+
+    def test_injected_blocks_are_not_the_users_words(self):
+        q = "<browser_instruction># Claude in Chrome 要不要 建議 如何?" + chr(10) + "</browser_instruction>同意"
+        self.assertEqual(ug.sg_clean_prompt(q), "同意")
+        self.assertIsNone(ug.sg_reco_judge(self.LONG + "方案 1：加一個檢查。", q))
+        self.assertTrue(ug.sg_is_auto("This session is being continued from a previous conversation that ran out of context."))
+
+    def test_block_reason_asks_for_short_append(self):
+        self.assertIn("不重述原回答", ug.SG_APPEND_RULE)
+        self.assertIn("最多 5 行", ug.SG_APPEND_RULE)
+
+
+class RecoNudgeAndWebSearch(unittest.TestCase):
+    """0.33.0：問建議時先提醒格式（20 分鐘一次）；沒用過 websearch.py 就呼叫 WebSearch → 擋一次。"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self._saved = (ug.STATE_DIR, ug.PA_STATE, ug.SG_LOCAL)
+        ug.STATE_DIR = str(self.tmp / "state")
+        ug.PA_STATE = str(self.tmp / "state" / "project-auto.json")
+        ug.SG_LOCAL = str(self.tmp / "none.json")
+        self.script = self.tmp / "websearch.py"
+        self.script.write_text("#", encoding="utf-8")
+        self.addCleanup(self.restore)
+
+    def restore(self):
+        ug.STATE_DIR, ug.PA_STATE, ug.SG_LOCAL = self._saved
+
+    def test_nudge_only_for_advice_and_throttled(self):
+        st = {}
+        self.assertIsNone(ug.reco_prompt_msg({"prompt": "還在跑嗎", "session_id": "s"}, st, now=1000))
+        self.assertIn("已查證", ug.reco_prompt_msg({"prompt": "你建議怎麼做？", "session_id": "s"}, st, now=1000))
+        self.assertIsNone(ug.reco_prompt_msg({"prompt": "哪個方法好？", "session_id": "s"}, st, now=1500), "20 分鐘內不重複")
+        self.assertIsNotNone(ug.reco_prompt_msg({"prompt": "哪個方法好？", "session_id": "s"}, st, now=1000 + ug.REMIND_RECO_EVERY))
+        self.assertIsNotNone(ug.reco_prompt_msg({"prompt": "哪個方法好？", "session_id": "t"}, st, now=1500), "別的對話各自算")
+
+    def test_websearch_denied_once_then_allowed(self):
+        p = {"tool_name": "WebSearch", "session_id": "s"}
+        out = ug.websearch_guard(p, script=str(self.script))
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("websearch.py", out["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertIsNone(ug.websearch_guard(p, script=str(self.script)), "第二次放行")
+
+    def test_websearch_allowed_after_script_used_or_not_installed(self):
+        ug.tool_reminders({"tool_name": "Bash", "session_id": "s2", "tool_input": {"command": "py -3 ~/x/websearch.py search q"}})
+        self.assertIsNone(ug.websearch_guard({"tool_name": "WebSearch", "session_id": "s2"}, script=str(self.script)))
+        self.assertIsNone(ug.websearch_guard({"tool_name": "WebSearch", "session_id": "s3"}, script=str(self.tmp / "nope.py")))
+        self.assertIsNone(ug.websearch_guard({"tool_name": "WebFetch", "session_id": "s4"}, script=str(self.script)))
 
 
 if __name__ == "__main__":

@@ -1,17 +1,18 @@
 """claude-dev-system 用量守門 hook（通用版；來源：Stock-web tools/claude-setup/usage_guard.py，2026-10-17 抽成跨專案版）。
 
 掛在 7 個事件（安裝器 installer/cds/settings_ops.py 的 HOOK_SPECS 登記）：
-- UserPromptSubmit：用量守門、專案自動化、全域系統對照、專案健康檢查、殘留程序、延後工作、磁碟清理、看板逾時。
+- UserPromptSubmit：用量守門、專案自動化、全域系統對照、專案健康檢查、殘留程序、延後工作、磁碟清理、看板逾時、查證格式（0.33.0）。
 - PostToolUse：用量守門（每 alertRepeat 秒最多一次）、殘留程序、工具後提醒（改到安裝副本、背景任務巡檢、波及範圍、共用工作目錄）、
   agent 裡的語言提醒、看板逾時。
 - Stop（0.11.8 起）：巡檢排程校正（patrol_sync）＋驗證守門（verify_guard，0.28.0）＋查證守門／建議守門（source_guard），不查用量。
 - SessionStart（0.12.0 起）：壓縮／接續後重新開工（compact_msg，含健康檢查、專案自動化、建議開新對話）；agent 自己的壓縮不注入。
 - SubagentStart（0.21.0 起）：派工補充（subagent_brief）。
 - PreToolUse(SubagentHandback)（0.22.0 起）：報告守門（subagent_report_guard）。
+- PreToolUse(WebSearch)（0.33.0 起）：搜尋工具（websearch_guard，還沒用過 websearch.py 就擋一次）。
 - SubagentStop（0.22.0 起）：報告守門後備（subagent_stop_guard）。
 會注入的標籤：【用量守門（自動）】【專案自動化（hook）】【全域系統對照（hook）】【專案健康檢查（hook）】【殘留程序（hook）】【延後工作（hook）】
 【磁碟清理（hook）】【看板逾時提醒（自動）】【改到安裝副本（hook）】【背景任務巡檢（hook）】【波及範圍（hook）】【共用工作目錄（hook）】
-【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】。
+【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】【查證格式（hook）】【搜尋工具（hook）】。
 狀態檔都在 <CLAUDE_HOME>/state，JSON 狀態一律經 _atomic_write_json／_save_json_state 寫（鎖＋合併＋原子替換，健檢 HK-01／HK-02）。
 
 用量守門：
@@ -1362,6 +1363,8 @@ def tool_reminders(payload):
                 out.append(f"【背景任務巡檢（hook）】剛派出背景任務，taskCheck.enabled=true → 先 `CronList`，這場對話還沒有巡檢排程就用 `CronCreate` 建每 {mins} 分鐘一次，"
                            "prompt 用 core.md「背景任務巡檢」那句固定文字；全部結束就 `CronDelete`。子 agent 忽略此則。" + _deferred_hint(cwd))
         if name in ("Bash", "PowerShell"):
+            if "websearch.py" in str(ti.get("command") or ""):
+                sess["ws"] = 1  # 0.33.0：websearch_guard 看這個——跑過腳本後內建 WebSearch 就是合法的退路
             m = _shared_dir_git_match(str(ti.get("command") or ""))
             if m and once("git|" + m.group(0)):
                 out.append(f"【共用工作目錄（hook）】剛執行 `{m.group(0)}`：多個 agent／對話共用這個工作目錄時不可用（會一起加入、藏起或丟掉別人的未提交變更）"
@@ -1717,8 +1720,28 @@ SG_SKIP_MARK = "不含待查證事實"
 SG_CLAIM = re.compile(r"研究|論文|期刊|學者|文獻|報告指出|統計顯示|證實|實證")
 
 
-def sg_reco_judge(answer):
-    """提出建議卻沒標查證狀態：回原因字串；否則 None。"""
+# 0.33.0：建議守門只在「使用者這題在問建議／做法」時才看。2026-11-26～28 退回 36 次，多數問題是「還在跑嗎」「同意」
+# 「送出了，你確認看看」，回答裡剛好寫了「方案 1」「下一輪改」就被退回，Claude 只能在原回答下面再補一段——使用者 2026-11-28：
+# 「有時候下面會再多一段補充的文字，看得很亂」。
+SG_ASK_RECO = re.compile(r"建議|推薦|怎麼做|怎麼改|怎麼整合|如何|該不該|要不要|值不值得|好不好|哪個|哪種|哪一個|方法|做法|方案|改良|改善|優化|改進|比較好")
+SG_INJECTED = re.compile(r"<(browser_instruction|system-reminder|command-message|command-name|local-command-stdout)>.*?</\1>", re.S)
+
+
+def sg_clean_prompt(prompt):
+    """去掉系統夾帶在使用者訊息裡的區塊（Chrome 說明、system-reminder 等），只留使用者自己打的字。"""
+    if not prompt:
+        return prompt
+    return SG_INJECTED.sub("", prompt).strip()
+
+
+def sg_asks_reco(prompt):
+    return bool(prompt) and bool(SG_ASK_RECO.search(sg_clean_prompt(prompt)))
+
+
+def sg_reco_judge(answer, prompt=None):
+    """提出建議卻沒標查證狀態：回原因字串；否則 None。使用者沒在問建議／做法就不看（0.33.0）。"""
+    if not sg_asks_reco(prompt):
+        return None
     if not answer or len(answer) < SG_MIN_ANSWER or "```" in answer:
         return None
     if SG_RECO.search(answer) and not any(m in answer for m in SG_RECO_MARK):
@@ -1753,7 +1776,8 @@ def sg_judge(prompt, answer):
 # 做法照官方 Stop 輸入欄位：background_tasks「let hooks distinguish "session is done" from "session is paused waiting for
 # background work to wake it back up"」（code.claude.com/docs/en/hooks〈Stop input〉）。
 SG_AUTO_MARK = ("Another Claude session sent a message", "<task-notification>", "[SYSTEM NOTIFICATION - NOT USER INPUT]",
-                "<agent-message ", "Stop hook feedback:")
+                "<agent-message ", "Stop hook feedback:",
+                "This session is being continued from a previous conversation")  # 0.33.0：壓縮後的摘要不是使用者打的字（log 有 6 次被當成提問）
 SG_WAIT_TYPES = {"subagent", "workflow", "teammate", "cloud session"}  # shell／monitor 可能是常駐的伺服器或監看，不算「還在等結果」
 
 
@@ -1797,7 +1821,8 @@ def source_guard(payload):
         if waiting:
             return None  # 還有 agent／workflow 在跑：這則是中途進度，不是答案
         prompt = sg_last_human(payload.get("transcript_path") or "", crons)  # 背景工作都結束了：這則就是答案，問題是使用者最後打的那句
-    reco = sg_reco_judge(answer)
+    prompt = sg_clean_prompt(prompt)
+    reco = sg_reco_judge(answer, prompt)
     if reco:
         try:
             os.makedirs(STATE_DIR, exist_ok=True)
@@ -1808,7 +1833,7 @@ def source_guard(payload):
         return {"decision": "block",
                 "reason": "【建議守門（hook）】這則回覆" + reco + "，但沒有逐項標明「已查證（附來源）／未查證」（core.md「先找現成做法」）。"
                           "請把每一項建議、方法、方向標上：〔已查證〕＝附行內連結（引原文就加「意思：」中文整理）；〔未查證〕＝先上網補查，查不到就刪掉或明說查不到。"
-                          "不可把憑印象的做法當成已確認。只補這一次，之後不會再退回。"}
+                          "不可把憑印象的做法當成已確認。" + SG_APPEND_RULE + "只補這一次，之後不會再退回。"}
     why = sg_judge(prompt, answer)
     if not why:
         return None
@@ -1822,7 +1847,54 @@ def source_guard(payload):
             "reason": "【查證守門（hook）】這則回覆" + why + "，但沒有附來源。請照精簡格式補（web-sources.md 第 7 節）：每個關鍵年份／數字旁附行內連結「（[來源](網址)）」；"
                       "引用原文時原文短引後緊接「意思：」加繁體中文整理；查不到的標〔未附來源〕或刪掉沒把握的數字；推論在句尾標「（推測）」。"
                       "不用另寫「來源」「查證過程」「我的補充／推測」段（使用者要求時才列）。"
-                      "若這些數字不是事實宣稱（例如純概念舉例、你自己算的），在回覆末尾加一行「〔不含待查證事實〕」即可，不必重寫。只補這一次，之後不會再退回。"}
+                      "若這些數字不是事實宣稱（例如純概念舉例、你自己算的），只回一行「〔不含待查證事實〕」即可。" + SG_APPEND_RULE + "只補這一次，之後不會再退回。"}
+
+
+# 0.33.0：Stop 退回時原回答已經顯示，補的字只能接在下面另成一則——所以要求它短、不重述、不加標題（使用者 2026-11-28「看得很亂」）。
+SG_APPEND_RULE = ("補的內容會接在原回答下面另成一段，所以：不重述原回答、不加「補充」「來源」「更正」之類的標題或前言，"
+                  "只寫要補的那幾項，每項一行（例如「- 第 2 點的 30%：（[來源](網址)）」），最多 5 行。")
+REMIND_RECO_EVERY = 1200  # 自己定的：同一場對話 20 分鐘內不重複提醒查證格式
+
+
+def reco_prompt_msg(payload, st, now=None):
+    """UserPromptSubmit：使用者在問建議／做法時先提醒查證格式，讓第一次就寫對、不用等 Stop 退回再補一段。"""
+    prompt = payload.get("prompt") or ""
+    if not sg_enabled() or sg_is_auto(prompt) or not sg_asks_reco(prompt):
+        return None
+    now = time.time() if now is None else now
+    sid = str(payload.get("session_id") or "-")
+    seen = st.setdefault("recoNudge", {})
+    if sid in seen and now - float(seen.get(sid) or 0) < REMIND_RECO_EVERY:
+        return None
+    seen[sid] = now
+    while len(seen) > REMIND_KEEP_SESSIONS:
+        seen.pop(next(iter(seen)))
+    return ("【查證格式（hook）】這題在問建議／做法：回答裡每一項建議、方法直接標〔已查證〕（附行內連結）或〔未查證〕，數字旁附來源；"
+            "要查就用 `websearch.py`。一次寫對，送出後就不會被退回、在下面多補一段。")
+
+
+# 0.33.0：內建 WebSearch 起手時擋一次，改走 websearch.py（使用者 2026-11-28：「現在會很常沒用到外掛的那些搜尋工具」）。
+# 規則原本兩段互相矛盾（web-quick.md 一段說改用 websearch.py、下一段說一般問題內建起手），規則改正之外再加這個機械檢查。
+# 同一場對話已經跑過 websearch.py（腳本失敗才退回內建）或已經擋過一次 → 放行；沒裝 websearch.py → 放行。
+WS_SCRIPT = os.path.join(HOME, "claude-dev-system", "tools", "websearch.py")
+
+
+def websearch_guard(payload, script=None):
+    script = WS_SCRIPT if script is None else script
+    if payload.get("tool_name") != "WebSearch" or not os.path.isfile(script):
+        return None
+    sid = str(payload.get("session_id") or "-")
+    st = _pa_load()
+    rem = st.setdefault("remind", {})
+    sess = rem.setdefault(sid, {})
+    if sess.get("ws") or sess.get("wsdeny"):
+        return None
+    sess["wsdeny"] = 1
+    _pa_save(st)
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+            "permissionDecisionReason": "【搜尋工具（hook）】這場對話還沒用過 websearch.py：一般搜尋改跑 "
+            "`py -3 ~/.claude/claude-dev-system/tools/websearch.py search \"…\"`（Windows 用 Bash 工具；整頁抓取用 `fetch <網址>`，"
+            "換索引 `--via exa`／`--via tavily`）。腳本失敗或結果是空的，才再用內建 WebSearch（之後不會再擋）。"}}
 
 
 # 0.28.0 驗證守門（Stop）。使用者 2026-11-25 同意「把『完成前要跑測試』從規則改成 hook」：官方 best-practices 把
@@ -2391,11 +2463,13 @@ def main():
         if out:
             _emit(out, event)
         return
-    if event == "PreToolUse":  # 0.22.0：只註冊在 SubagentHandback（agent 交報告）
+    if event == "PreToolUse":  # 0.22.0：SubagentHandback（agent 交報告）；0.33.0：WebSearch（改走 websearch.py）
         if payload.get("tool_name") == "SubagentHandback":
             out = subagent_report_guard(payload)
-            if out:
-                _emit(out, event)
+        else:
+            out = websearch_guard(payload)
+        if out:
+            _emit(out, event)
         return
     if event == "SubagentStop":  # 0.22.0 後備：沒走 SubagentHandback 的 agent
         out = subagent_stop_guard(payload)
@@ -2486,7 +2560,7 @@ def main():
         sid = payload.get("session_id")
         extra = [proc_msg(hook_cwd, sid, st, now)]
         if event == "UserPromptSubmit":
-            extra += [deferred_msg(hook_cwd, sid, st, now), temp_msg(hook_cwd, st, now)]
+            extra += [deferred_msg(hook_cwd, sid, st, now), temp_msg(hook_cwd, st, now), reco_prompt_msg(payload, st, now)]
         if json.dumps(st, sort_keys=True) != before:  # 沒變就不寫檔
             _pa_save(st)
         msgs.extend(m for m in extra if m)

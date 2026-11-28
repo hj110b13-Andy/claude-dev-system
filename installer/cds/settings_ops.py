@@ -12,7 +12,7 @@ from . import HOOK_MARK
 # SessionStart（0.12.0）：壓縮／接續後重新注入開工檢查（Stock-web 一場對話開 19 天、壓縮 20 次，開工檢查只在第一天做過）
 HOOK_SPECS = [("UserPromptSubmit", None), ("PostToolUse", "Bash|PowerShell|Agent|Task|Edit|Write|NotebookEdit|Workflow|Monitor|CronCreate|CronDelete"), ("Stop", None), ("SessionStart", None),
               ("SubagentStart", None),
-              ("PreToolUse", "SubagentHandback"),
+              ("PreToolUse", "SubagentHandback|WebSearch"),  # 0.33.0：WebSearch 起手時擋一次、改走 websearch.py
               ("SubagentStop", None)]  # 0.22.0：agent 交報告時核對語言、數字出處、web-quick、記憶、commit 分支，不合格退回一次  # 0.21.0：agent 開工時補語言、工作目錄與分支、記憶內文路徑、自我核對清單
 HOOK_SCRIPT = "usage_guard.py"
 # 0.28.0：Stop 要跑專案的驗證指令（verifyGate，預設最多 120 秒），共用的 15 秒不夠；其他事件仍用 add_hooks 的預設值。

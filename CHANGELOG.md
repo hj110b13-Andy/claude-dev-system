@@ -2,6 +2,20 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.33.0（2026-11-28）
+
+使用者：「我發現現在會很常沒用到外掛的那些搜尋工具，還有有時候下面會再多一段補充的文字，看得很亂」。
+
+- **搜尋工具沒被用到的根因**：`web-quick.md` A 段第一段說改用 `websearch.py`，第二段又寫「一般問題內建 `WebSearch`／`WebFetch` 起手」，`web-sources.md` 1-0／1a 節也還是「內建永遠先用」——規則互相矛盾，Claude 照具體的那條走內建。改成 `websearch.py search` 起手、內建只當腳本失敗後的退路（`WebFetch` 仍用來拿開放 API 的 JSON）。
+- **新 PreToolUse 守門【搜尋工具（hook）】**：`HOOK_SPECS` 的 PreToolUse matcher 改 `SubagentHandback|WebSearch`；這場對話還沒跑過 `websearch.py` 就呼叫內建 `WebSearch` → 擋一次（`permissionDecision: deny`）並給腳本指令；跑過腳本、已擋過一次、或沒裝 `websearch.py` 都放行。
+- **「下面多一段補充」的根因**：Stop hook 退回時原回答已顯示，補的字只能接在下面。`~/.claude/state/source-guard.log` 84 次退回有 36 次是建議守門，問題多是「還在跑嗎」「同意」「送出了，你確認看看」，只因回答裡有「方案 1」「下一輪改」就被退回。修法：
+  - 建議守門只在使用者這題在問建議／做法時才看（`SG_ASK_RECO`：建議、怎麼做、如何、要不要、哪個、方法、做法、改良…）。
+  - 使用者訊息先去掉系統夾帶的 `<browser_instruction>`、`<system-reminder>` 等區塊再判斷；壓縮後的摘要（「This session is being continued from a previous conversation」）算系統訊息，不當成提問。
+  - 退回訊息加 `SG_APPEND_RULE`：補的字不重述原回答、不加「補充／來源／更正」標題、只寫要補的項目、最多 5 行。
+  - 新 UserPromptSubmit 提醒【查證格式（hook）】：使用者在問建議／做法時先提醒每項標〔已查證〕／〔未查證〕，第一次就寫對（同對話 20 分鐘一次，門檻自己定的）。
+- 驗證：這台 48 份真實對話紀錄、4305 輪重播，建議守門退回 210 → 97 次，沒有新增退回；查證守門 54 → 55（原本先被建議守門擋下的那一輪改由它判）。
+- 測試：`test_hooks.RecoGuard.test_reco_only_when_user_asks_for_advice`、`test_injected_blocks_are_not_the_users_words`、`test_block_reason_asks_for_short_append`、`test_hooks.RecoNudgeAndWebSearch`（3 個）。
+
 ## 0.32.4（2026-11-28）
 
 使用者：「所以其他電腦例如是0.32.0的版本exe，可以不用下載新的exe，直接開啟原本的exe升級到 0.32.3嗎?」→ 讀碼發現 0.32.3 的說法錯了；使用者選「不建（master 橋接分支），舊電腦手動下載」。
