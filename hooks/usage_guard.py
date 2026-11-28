@@ -939,7 +939,7 @@ def compact_msg(cwd, session_id):
         c = _pa_skip(cwd)
         parts = ["【壓縮後重新開工（hook）】對話剛被壓縮或接續，前面讀過的 skill 與規則細節可能只剩摘要。繼續工作前："
                  "①讀這個專案交接紀錄（PROGRESS.md、HANDOFF.md、TODO.md、docs/progress.md 任一）最後一節與專案 CLAUDE.md 的關鍵規則；"
-                 "②有盤點索引就跑 `project-scan.py . --check`；③要上網查資料先重讀 `~/.claude/claude-dev-system/rules/web-quick.md`；"
+                 "②有盤點索引就跑 `project-scan.py . --check`；③要上網查資料：一般搜尋直接用 `websearch.py`，要即時數值 API、影片、教操作等細則才用 Grep 讀 `web-quick.md` 對應段；"
                  "④改到被 3 處以上引用的函式／資料層前用 skill `cds-blast-radius`，派 agent 前用 `cds-agent-dispatch`。"]
         if c:
             # 健檢 HK-08：帶實際的 session_id——原本傳 None，記錄被蓋成「沒有對話」，壓縮後下一則提示又把同樣內容注入一次

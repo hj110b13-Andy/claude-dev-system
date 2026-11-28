@@ -1,6 +1,6 @@
 # 速查（小檔，0.10.5 起）：查資料、影片、教操作前先讀這份，細則在同資料夾的 web-sources.md
 
-這份是 core.md 指定要先 Read 的小檔（約 6,000 字，完整版 3.4 萬字）。每段末尾寫了什麼情況要翻 web-sources.md 的哪一節；沒寫到的情況就去翻。金鑰在 `~/.claude/claude-dev-system/config/local.json` 的 `keys`，不可出現在回覆或 commit。
+0.36.0 起主對話不整份讀這份：一般搜尋照 core.md 直接用 `websearch.py`，要即時數值 API、影片、教操作、台灣在地事實或升級鏈細則時才用 Grep 找對應段（每場對話整份讀要約 8,000 字的快取寫入）；agent 拿不到 core.md，仍在上網前讀它。每段末尾寫了什麼情況要翻 web-sources.md 的哪一節；沒寫到的情況就去翻。金鑰在 `~/.claude/claude-dev-system/config/local.json` 的 `keys`，不可出現在回覆或 commit。
 
 ## A. 上網查資料（原 core.md 條文）
 

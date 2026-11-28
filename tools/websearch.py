@@ -17,8 +17,8 @@
   python websearch.py search "查詢字" [--via exa] [--n 5]
   python websearch.py fetch https://… [--via firecrawl] [--objective "要找什麼"]
   python websearch.py call context7 resolve-library-id '{"libraryName":"requests","query":"timeout"}'
-  共用：--max N（印出的最多字數；預設 search 20000、其他 8000）、--grep "詞1|詞2"（只印全文中含這些詞的段落）；完整結果一律存檔並印路徑
-  search 會把 JSON 結果整理成每筆「標題、網址、摘錄」（每筆最多 1,500 字），確保每一筆都看得到
+  共用：--max N（印出的最多字數；預設 search 10000、其他 8000）、--grep "詞1|詞2"（只印全文中含這些詞的段落）；完整結果一律存檔並印路徑
+  search 會把 JSON 結果整理成每筆「標題、網址、摘錄」（每筆最多 800 字），確保每一筆都看得到
 免費優先：search／fetch 依 SEARCH_ORDER／FETCH_ORDER，每家先用免金鑰版，回限流／額度用完（HTTP 429／402／5xx，或內容含
 daily_cap_reached、rate limit 等）就改用同一家的 `-key` 版，再不行換下一家。結束碼：0 成功、2 用法錯誤、3 全部失敗。
 """
@@ -225,8 +225,8 @@ def out_dir(home: Path | None = None) -> Path:
     return d
 
 
-ITEM_CHARS = 1500  # 自己定的：搜尋結果每筆最多印 1,500 字，讓每一筆都看得到（parallel 10 筆約 15k 字，仍小於 MCP 5 萬字整包放的門檻）
-DEFAULT_MAX = {"search": 20000, "fetch": 8000, "call": 8000}  # 0.30.1：原本一律 6,000，parallel 搜尋 2.7 萬字只看得到前一兩筆
+ITEM_CHARS = 800  # 自己定的：每筆最多印 800 字，讓每一筆都看得到（0.36.0 從 1,500 降：印出的字會整段寫進對話快取，實測查證題的用量 60～75% 是寫快取）
+DEFAULT_MAX = {"search": 10000, "fetch": 8000, "call": 8000}  # 0.30.1：原本一律 6,000，parallel 搜尋 2.7 萬字只看得到前一兩筆；0.36.0 搜尋 20000→10000（每筆已限 800 字，10 筆仍印得完）
 
 
 def compact_search(text: str, item_chars: int = ITEM_CHARS) -> str | None:
@@ -353,7 +353,7 @@ def main(argv=None) -> int:
     ap.add_argument("--via", help="只用這一家（例如 exa、exa-key）")
     ap.add_argument("--n", type=int, default=5, help="search：結果數")
     ap.add_argument("--objective", help="fetch：要在頁面裡找什麼（parallel 會依此摘錄）")
-    ap.add_argument("--max", type=int, help="最多印出幾個字（預設 search 20000、其他 8000；完整結果一律存檔）")
+    ap.add_argument("--max", type=int, help="最多印出幾個字（預設 search 10000、其他 8000；完整結果一律存檔）")
     ap.add_argument("--grep", help="只印全文中含這些詞的段落（不分大小寫；多個詞用 | 分隔）")
     a = ap.parse_args(argv)
     reg = load_registry()
