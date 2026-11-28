@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -1007,6 +1008,45 @@ class AnswerCheck(unittest.TestCase):
         self.assertEqual(self.run_file(long + "我建議先改門檻〔已查證〕（[來源](https://x.y)），2024 年漲了 30%（[來源](https://x.y)）。", "你建議怎麼做？"), 0)
         self.assertEqual(self.run_file(long + "方案 1：加檢查，30%。", "同意"), 0, "不是問句也不是問建議：照守門規則放行")
         self.assertEqual(self.ac.main(["--file", str(self.tmp / "none.md")]), 2)
+
+    def test_source_links_must_have_been_seen_this_session(self):
+        # 0.35.0：參考 GroundCheck——來源連結要這場對話真的搜到或打開過；Claude 自己寫過的不算
+        tp = self.tmp / "t.jsonl"
+        rows = [{"type": "user", "message": {"content": "門票多少錢？"}},
+                {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "fetch https://a.example.org/price"}}]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "content": "見 https://www.b.example.org/x/"}]}},
+                {"type": "assistant", "message": {"content": [{"type": "text", "text": "參考 https://c.example.org/made-up"}]}}]
+        tp.write_text(chr(10).join(json.dumps(r) for r in rows), encoding="utf-8")
+        old = self.ac.WS_DIR
+        self.ac.WS_DIR = str(self.tmp / "ws")
+        try:
+            seen = self.ac.seen_text(str(tp))
+        finally:
+            self.ac.WS_DIR = old
+        ans = "票價 300 元（[來源](https://a.example.org/price)），另見（[來源](http://b.example.org/x)）、（[來源](https://c.example.org/made-up)）。來源：https://d.example.org/q。設定頁 https://claude.ai/settings 不查"
+        self.assertEqual(self.ac.unseen_urls(ans, seen), ["https://c.example.org/made-up", "https://d.example.org/q"])
+        issues = self.ac.check("說明" * 120 + ans, "門票多少錢？", ug, seen=seen)
+        self.assertEqual(len(issues), 2, issues)
+        self.assertTrue(all("沒有搜到或打開過" in i for i in issues))
+
+    def test_stdin_and_transcript_lookup(self):
+        import io as _io
+        old_stdin = sys.stdin
+        sys.stdin = _io.StringIO("說明" * 120 + "門票 300 元。")
+        try:
+            self.assertEqual(self.ac.main(["--prompt", "門票多少錢？", "--no-provenance"]), 1, "標準輸入讀草稿")
+        finally:
+            sys.stdin = old_stdin
+        home = self.tmp / "home"
+        proj = home / ".claude" / "projects" / "c--work-my-app"
+        proj.mkdir(parents=True)
+        (proj / "a.jsonl").write_text("{}", encoding="utf-8")
+        old_eu = self.ac.os.path.expanduser
+        self.ac.os.path.expanduser = lambda p: str(home) + p[1:] if p.startswith("~") else p
+        try:
+            self.assertEqual(self.ac.find_transcript("C:/work/my.app" if os.name == "nt" else "/c/work/my.app") is not None, os.name == "nt")
+        finally:
+            self.ac.os.path.expanduser = old_eu
 
 
 if __name__ == "__main__":

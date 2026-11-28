@@ -2,6 +2,23 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.35.0（2026-11-29）
+
+使用者：「你要不要在github和上網找看看這方面的問題其他人都是怎麼平衡的，再更優化，我指的不只有關於第 1 點收窄，而是整個查證問答與回覆的做法。」
+
+查到的做法（都有讀原文）：
+- GroundCheck（github.com/frizfealer/ground-check，Claude Code plugin）：同樣是「UserPromptSubmit 注入規則＋Stop 驗證」兩段；驗證的是**引用的東西這場對話真的打開過**（不是只看有沒有附），而且「Mostly warn-only」，只有引用內容明確對不上才擋，擋也有重試上限。
+- Anthropic〈Reduce hallucinations〉（platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations）：允許說不知道、每個說法附引用，找不到支持的引用就收回那句。
+- Chain-of-Verification（ACL Findings 2024，aclanthology.org/2024.findings-acl.212）：草稿 → 列查證問題 → 各自獨立回答 → 定稿；效果好但成本高。
+- SEVRA（arxiv.org/abs/2606.19808）：驗證要挑著做，每題都驗會浪費、甚至改壞答案；結論是先把第一次回答做好，再挑風險高的驗。
+
+這次採用：
+- **`answer-check.py` 加來源連結出處檢查（照 GroundCheck）**：每個 `[來源](網址)`／「來源：網址」必須出現在這場對話的工具結果、工具參數、使用者訊息或 24 小時內的 websearch.py 存檔；Claude 自己前面寫過的文字不算。只查當作來源的連結（查全部網址時誤判多是 claude.ai 設定頁、localhost、網址後黏著中文）。對話紀錄自動找 `~/.claude/projects/<目前資料夾>/` 最新的 .jsonl，可用 `--transcript` 指定。
+- **一次呼叫做完**：草稿改從標準輸入讀（`answer-check.py --prompt "…" <<'EOF' … EOF`），原本 Write＋Bash 兩次模型呼叫變一次，草稿檢查的額外用量約減半。
+- 沒採用：Chain-of-Verification 的獨立查證問題（每題多好幾次呼叫，太貴）；Stop 擋下（使用者 0.34.0 已決定不在原回答下面補段）。
+- 驗證：這台真實紀錄重播，含來源連結的回答 18 則、31 個連結，標出 1 個（Google 搜尋結果頁被當來源，該頁沒打開過），抽查沒有誤判；樣本少，因為 `[來源](網址)` 格式是最近才開始用。
+- 測試：`test_hooks.AnswerCheck.test_source_links_must_have_been_seen_this_session`、`test_stdin_and_transcript_lookup`。
+
 ## 0.34.1（2026-11-29）
 
 使用者：「速度稍慢、用量稍多。大概是慢與多多少?」→ 實測草稿檢查每則多 2 次模型呼叫（中位數多約 14 秒；單純問答用量約 3 倍）；使用者：「照第 1 點收窄」。
