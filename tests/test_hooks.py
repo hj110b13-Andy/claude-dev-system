@@ -1013,9 +1013,9 @@ class AnswerCheck(unittest.TestCase):
         # 0.35.0：參考 GroundCheck——來源連結要這場對話真的搜到或打開過；Claude 自己寫過的不算
         tp = self.tmp / "t.jsonl"
         rows = [{"type": "user", "message": {"content": "門票多少錢？"}},
-                {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "fetch https://a.example.org/price"}}]}},
-                {"type": "user", "message": {"content": [{"type": "tool_result", "content": "見 https://www.b.example.org/x/"}]}},
-                {"type": "assistant", "message": {"content": [{"type": "text", "text": "參考 https://c.example.org/made-up"}]}}]
+                {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "fetch https://a.news-site.tw/price"}}]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "content": "見 https://www.b.news-site.tw/x/"}]}},
+                {"type": "assistant", "message": {"content": [{"type": "text", "text": "參考 https://c.news-site.tw/made-up"}]}}]
         tp.write_text(chr(10).join(json.dumps(r) for r in rows), encoding="utf-8")
         old = self.ac.WS_DIR
         self.ac.WS_DIR = str(self.tmp / "ws")
@@ -1023,10 +1023,10 @@ class AnswerCheck(unittest.TestCase):
             seen = self.ac.seen_text(str(tp))
         finally:
             self.ac.WS_DIR = old
-        ans = "票價 300 元（[來源](https://a.example.org/price)），另見（[來源](http://b.example.org/x)）、（[來源](https://c.example.org/made-up)）。來源：https://d.example.org/q。設定頁 https://claude.ai/settings 不查"
-        self.assertEqual(self.ac.unseen_urls(ans, seen), ["https://c.example.org/made-up", "https://d.example.org/q"])
+        ans = "票價 300 元（[來源](https://a.news-site.tw/price)），另見（[來源](http://b.news-site.tw/x)）、（[來源](https://c.news-site.tw/made-up)）。來源：https://d.news-site.tw/q。設定頁 https://claude.ai/settings 不查；[README](https://github.com/x/fake#tuning) 文字不是來源也要查；[本機](http://localhost:3000/a)、[範例](https://www.example.com/x) 跳過"
+        self.assertEqual(self.ac.unseen_urls(ans, seen), ["https://c.news-site.tw/made-up", "https://d.news-site.tw/q", "https://github.com/x/fake#tuning"])
         issues = self.ac.check("說明" * 120 + ans, "門票多少錢？", ug, seen=seen)
-        self.assertEqual(len(issues), 2, issues)
+        self.assertEqual(len(issues), 3, issues)
         self.assertTrue(all("沒有搜到或打開過" in i for i in issues))
 
     def test_stdin_and_transcript_lookup(self):

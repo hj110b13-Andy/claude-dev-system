@@ -42,9 +42,11 @@ def load_guard():
 
 
 URL_RE = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'*+,;=%]+")
-# 只查「當作來源引用」的連結：[來源](網址)、[source](網址)、「來源：網址」。設定頁、本機網址、範例網址不是引用，不查
-# （真實紀錄重播：查全部網址時誤判多是 claude.ai 設定頁、localhost、網址後黏著中文）。
-SRC_RE = re.compile(r"\[[^\]]*(?:來源|出處|[Ss]ource)[^\]]*\]\((https?://[^)\s]+)\)|(?:來源|出處)[：:]\s*(https?://[A-Za-z0-9\-._~:/?#@!$&'*+,;=%]+)")
+# 查「寫成連結的引用」：所有 Markdown 連結 [任何文字](網址)，加上「來源：網址」。
+# 0.36.1：原本只認文字含「來源／source」的連結，實測 q3 寫成 [README](網址) 就沒被查（使用者：「把那個 README 連結的漏洞補上」）。
+# 裸網址仍不查（真實紀錄重播：查全部網址時誤判多是 claude.ai 設定頁、localhost、網址後黏著中文）；本機與範例網址不是引用，跳過。
+SRC_RE = re.compile(r"\[[^\]]*\]\((https?://[^)\s]+)\)|(?:來源|出處)[：:]\s*(https?://[A-Za-z0-9\-._~:/?#@!$&'*+,;=%]+)")
+SKIP_HOST_RE = re.compile(r"^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|(?:[\w-]+\.)*example\.(?:com|org|net))(?::\d+)?(?:/|$)", re.I)
 WS_DIR = os.path.join(os.path.expanduser("~"), ".claude", "state", "websearch")
 WS_RECENT_SEC = 24 * 3600  # 自己定的：websearch.py 存檔只認 24 小時內的
 
@@ -106,7 +108,7 @@ def unseen_urls(answer: str, seen: str) -> list[str]:
     for m in SRC_RE.finditer(answer):
         url = (m.group(1) or m.group(2) or "").rstrip(".,;:")
         n = _norm(url)
-        if n and n not in seen and url not in out:
+        if n and not SKIP_HOST_RE.match(n) and n not in seen and url not in out:
             out.append(url)
     return out
 
