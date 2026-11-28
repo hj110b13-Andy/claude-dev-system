@@ -910,7 +910,7 @@ class RecoGuard(unittest.TestCase):
         ans = self.LONG + "方案 1：加一個檢查。下一輪改用新門檻。"
         for q in ("還在跑嗎?還是跑完了?", "同意", "送出了，你確認看看", "Oracle API 金鑰是幹嘛的?", "可以繼續做待辦", None):
             self.assertIsNone(ug.sg_reco_judge(ans, q), q)
-        for q in ("你是否建議做?或是怎麼做來整合進該專案。", "哪個方法比較好？", "幫我改良這個流程"):
+        for q in ("你是否建議做?或是怎麼做來整合進該專案。", "哪個方法比較好？", "該不該換成新的？"):
             self.assertIsNotNone(ug.sg_reco_judge(ans, q), q)
 
     def test_injected_blocks_are_not_the_users_words(self):
@@ -949,6 +949,14 @@ class RecoNudgeAndWebSearch(unittest.TestCase):
         self.assertIn("answer-check.py", q)
         self.assertNotIn("已查證", q, "只問事實不提建議格式")
         self.assertIsNone(ug.reco_prompt_msg({"prompt": "<task-notification>done?</task-notification>", "session_id": "s"}))
+
+    def test_nudge_narrowed_to_facts_and_advice(self):
+        # 0.34.1：一般問句、交代工作的指令、巡檢排程、skill 展開都不提醒
+        for q in ("現在進度到哪了?", "所以你這次改成怎樣?", "幫我優化這個方案", "巡檢：列出所有進行中的背景任務，逐一讀最新輸出？",
+                  "Base directory for this skill: x 多少？", "這是什麼意思?"):
+            self.assertIsNone(ug.reco_prompt_msg({"prompt": q, "session_id": "s"}), q)
+        for q in ("台北 101 幾公尺？", "門票多少錢?", "幾點開門?", "哪一年開始支援?", "你建議用哪個？", "值不值得買?"):
+            self.assertIsNotNone(ug.reco_prompt_msg({"prompt": q, "session_id": "s"}), q)
 
     def test_stop_format_guard_never_blocks_and_feedback_is_silent_next_turn(self):
         ug.defer_feedback({"session_id": "s"}, {"reason": "【建議守門（hook）】這則回覆提出了建議／方案，但沒有標。其餘"}, now=100)

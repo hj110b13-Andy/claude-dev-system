@@ -1724,7 +1724,9 @@ SG_CLAIM = re.compile(r"研究|論文|期刊|學者|文獻|報告指出|統計�
 # 0.33.0：建議守門只在「使用者這題在問建議／做法」時才看。2026-11-26～28 退回 36 次，多數問題是「還在跑嗎」「同意」
 # 「送出了，你確認看看」，回答裡剛好寫了「方案 1」「下一輪改」就被退回，Claude 只能在原回答下面再補一段——使用者 2026-11-28：
 # 「有時候下面會再多一段補充的文字，看得很亂」。
-SG_ASK_RECO = re.compile(r"建議|推薦|怎麼做|怎麼改|怎麼整合|如何|該不該|要不要|值不值得|好不好|哪個|哪種|哪一個|方法|做法|方案|改良|改善|優化|改進|比較好")
+# 0.34.1 收窄：方案、優化、方法、做法、如何、怎麼做多半出現在交代工作的指令裡（真實紀錄「方案」144 次、「優化」105 次），不是在問建議。
+SG_ASK_RECO = re.compile(r"建議|推薦|該不該|值不值得|要不要(?:改|用|做|加|換|買|選)|比較好|哪(?:個|種|一個|一種)[^，。？?]{0,6}(?:好|適合)|選哪|怎麼選|"
+                         r"有什麼(?:好)?(?:方法|做法|辦法)|有沒有(?:更好|別)的(?:方法|做法|辦法)|怎麼做比較")
 SG_INJECTED = re.compile(r"<(browser_instruction|system-reminder|command-message|command-name|local-command-stdout)>.*?</\1>", re.S)
 
 
@@ -1890,14 +1892,26 @@ def deferred_feedback_msg(payload, st, now=None):
 CHECK_CMD = "py -3 ~/.claude/claude-dev-system/tools/answer-check.py --file <草稿檔> --prompt \"<使用者的問題>\""
 
 
+# 0.34.1：只在問數字／事實或問建議時提醒（使用者 2026-11-29：「照第 1 點收窄」）。0.34.0 是「任何問句」（嗎、？、什麼、怎麼…），
+# 草稿檢查每則多 2 次模型呼叫、單純問答約 3 倍用量，問句太常見，很多不需要的回答也跑。
+SG_ASK_FACT = re.compile(r"多少|幾[點年月天次歲%％]|幾公|哪一?年|何時|什麼時候|多久|多大|多高|多長|多遠|多重|價格|價錢|費用|票價|"
+                         r"營業時間|公休|比例|排名|哪一版|支不支援|有沒有支援|預設值|現在是|地址|電話")  # 「最新」「上限」「日期」「版本」多在指令裡（「最新」1049 次幾乎都是巡檢排程）
+
+
+def sg_asks_fact(prompt):
+    return bool(prompt) and bool(SG_ASK_FACT.search(sg_clean_prompt(prompt)))
+
+
 def reco_prompt_msg(payload, st=None, now=None):
-    """UserPromptSubmit：使用者在問問題／問建議時，要求回答先寫成草稿、跑 answer-check.py 通過才送出（0.34.0）。
+    """UserPromptSubmit：使用者在問數字／事實或問建議時，要求回答先寫成草稿、跑 answer-check.py 通過才送出（0.34.0；0.34.1 收窄）。
     每題都提醒（0.33.0 的 20 分鐘節流拿掉：後面的題目沒提醒就會跳過檢查）。st、now 保留給呼叫端，不再使用。"""
     prompt = sg_clean_prompt(payload.get("prompt") or "")
-    if not sg_enabled() or sg_is_auto(prompt):
+    crons = payload.get("session_crons") if isinstance(payload.get("session_crons"), list) else []
+    # 排程（巡檢等）、skill 展開都不是使用者在問問題；0.34.0 巡檢每幾分鐘就觸發一次（真實紀錄 2542 則裡 1339 則是巡檢）
+    if not sg_enabled() or sg_is_auto(prompt, crons) or prompt.startswith((PATROL_MARK, "Base directory for this skill:")):
         return None
     reco = sg_asks_reco(prompt)
-    if not reco and not any(q in prompt for q in SG_QUESTION):
+    if not reco and not sg_asks_fact(prompt):
         return None
     what = "數字旁附行內來源、每項建議標〔已查證〕／〔未查證〕" if reco else "年份或帶單位的數字旁附行內來源（不是事實宣稱就末尾加〔不含待查證事實〕）"
     return ("【送出前檢查（hook）】這題的回答若會寫到年份、數字" + ("或建議、做法" if reco else "") + "：先用 Write 把完整回答寫成暫存草稿，跑 `"
