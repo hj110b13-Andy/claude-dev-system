@@ -315,3 +315,9 @@
 - 實測：10 題查證題裝了系統 10/10、沒裝 9/10（q2 Sonnet 快取價四次都照過期資料答錯）；腳本在 scratchpad（fact_eval.py），每題各跑 1 次、樣本小
 - 待辦（未做）：用量門檻與題組可再擴大；claude.ai 帳號那邊的連接器要不要關由使用者決定
 - 0.39.0（2026-11-29）：設定視窗加「claude.ai 同步 skill」區塊（每個 skill 一個下拉選單）；語言提醒 hook 擴大到主對話；這台 settings.json language 改「繁體中文」。用量守門 91% 收尾，未做：無（功能完成、測試 577 全過）。
+
+### 2026-11-29 待修：舊 exe 自動更新卡在 manifest schema（使用者截圖回報）
+
+- 現象：v0.32.4 exe 按自動更新 → `app/` 已更新為 v0.39.0 → 「套用新版到 Claude Code」時丟 `RuntimeError: manifest schemaVersion 4 比本安裝器支援的 3 新`。
+- 根因：`installer/gui.py` `_ask_update.job` 第 2 步 `gm.read_state` 在 exe 內用的是 exe 內建的舊 `manifest.py`（MANIFEST_SCHEMA=3），而 manifest 已被 0.38.0 升到 4；例外直接結束 job，第 3 步（換 exe）沒跑到，所以舊 exe 永遠換不掉自己。
+- 待修：第 2 步失敗（或 `app/` 的 MANIFEST_SCHEMA 比 exe 內建新）時改用系統 Python 跑 `app/installer/install.py update`，或先換 exe 再套用；至少讓第 3 步照跑。加測試、升版、發 Release。已部署的舊 exe 修不到，使用者需手動下載新版 exe 一次。
