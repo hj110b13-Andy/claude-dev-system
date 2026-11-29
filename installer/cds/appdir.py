@@ -14,6 +14,7 @@ import io
 import json
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 import urllib.request
@@ -179,6 +180,30 @@ def code_changed_since(bundled: Path, repo: Path) -> bool:
         return a != b
     except Exception:  # noqa: BLE001
         return False
+
+
+def update_argv(bundled: Path, repo: Path, python: str | None) -> list | None:
+    """自動更新第 2 步「套用」要不要改用 app/ 的新版安裝器（系統 Python 子程序）。
+    exe 內建的安裝程式碼和 app/ 不同時，用內建的舊碼讀新 manifest 會失敗（0.39.0：舊 exe 遇到 schemaVersion 4 丟 RuntimeError，
+    之後連換 exe 都沒跑到），所以一律交給新版 `install.py update`。回 argv；用內建碼即可時回 None。"""
+    script = repo / "installer" / "install.py"
+    if not python or repo == bundled or not script.exists() or not code_changed_since(bundled, repo):
+        return None
+    return [python, str(script), "update"]
+
+
+def run_update(argv: list, log, runner=subprocess.run) -> int:
+    """跑 update_argv 給的指令，輸出逐行寫進 log；回 exit code（執行失敗回 1）。"""
+    try:
+        r = runner(argv, capture_output=True, timeout=900)
+    except Exception as e:  # noqa: BLE001
+        log(f"❌ 執行新版安裝器失敗：{type(e).__name__}: {e}")
+        return 1
+    for stream in (r.stdout, r.stderr):
+        for line in (stream or b"").decode("utf-8", "replace").splitlines():
+            if line.strip():
+                log(line)
+    return r.returncode
 
 
 def check_exe_update(bundled_ver: str | None, http=_http_get) -> dict:

@@ -91,6 +91,30 @@ class AppDir(unittest.TestCase):
         self.assertTrue(appdir.code_changed_since(self.bundled, appdir.app_dir(self.lay)))
         self.assertFalse(appdir.code_changed_since(self.bundled, self.bundled))
 
+    def test_update_uses_new_installer_when_code_changed(self):
+        # 0.39.0 回報：舊 exe 用內建舊碼讀 schema 4 manifest 失敗 → 安裝程式碼不同時要改跑 app/ 的 install.py update
+        self.assertIsNone(appdir.update_argv(self.bundled, self.bundled, "py"), "原始碼模式／沒有 app/ 用內建")
+        appdir.download_update(self.lay, lambda s: None, http=lambda url, t=60: fake_zip("1.3.0"))
+        a = appdir.app_dir(self.lay)
+        argv = appdir.update_argv(self.bundled, a, "py")
+        self.assertEqual(argv, ["py", str(a / "installer" / "install.py"), "update"])
+        self.assertIsNone(appdir.update_argv(self.bundled, a, None), "沒有系統 Python 就不能用子程序")
+        same = self.tmp / "same"
+        shutil.copytree(self.bundled, same)
+        self.assertIsNone(appdir.update_argv(self.bundled, same, "py"), "程式碼相同就用內建")
+
+    def test_run_update_logs_output_and_errors(self):
+        import types
+        logs = []
+        rc = appdir.run_update(["x"], logs.append, runner=lambda *a, **k: types.SimpleNamespace(returncode=2, stdout="✅ 好\n\n".encode(), stderr=b"warn\n"))
+        self.assertEqual((rc, logs), (2, ["✅ 好", "warn"]))
+
+        def boom(*a, **k):
+            raise FileNotFoundError("py")
+        logs.clear()
+        self.assertEqual(appdir.run_update(["x"], logs.append, runner=boom), 1)
+        self.assertTrue(logs[0].startswith("❌"))
+
     def test_exe_update_check_download_swap(self):
         import json
         exe_bytes = b"MZ" + bytes(1_200_000)

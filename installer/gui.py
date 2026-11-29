@@ -958,9 +958,18 @@ class App:
                 self.repo = appdir.effective_repo(self.lay)
                 # 2) 套用到 Claude Code（只做「更新」這一項，使用者的勾選不變）
                 self._log("=== 套用新版到 Claude Code ===")
-                state = gm.read_state(self.lay, repo=self.repo, python=PY if FROZEN else None, importer=gm.system_importer(PY) if FROZEN else gm.video.default_importer)
-                code = gm.apply_form(self.lay, PY, state, gm.form_from_state(state), self._log, repo=self.repo)
-                self._log(f"=== 套用{'完成' if code == 0 else '完成但有項目失敗（見 ❌）'}；重開 Claude Code 對話後生效 ===")
+                # 失敗也要往下走到第 3 步換 exe，否則舊 exe 會永遠卡在同一個錯誤
+                try:
+                    argv = appdir.update_argv(REPO, self.repo, PY) if FROZEN else None
+                    if argv:  # exe 內建的安裝程式碼比 app/ 舊 → 用新版安裝器套用
+                        self._log("（視窗程式內建的安裝程式較舊，改用剛下載的新版安裝器套用）")
+                        code = appdir.run_update(argv, self._log)
+                    else:
+                        state = gm.read_state(self.lay, repo=self.repo, python=PY if FROZEN else None, importer=gm.system_importer(PY) if FROZEN else gm.video.default_importer)
+                        code = gm.apply_form(self.lay, PY, state, gm.form_from_state(state), self._log, repo=self.repo)
+                    self._log(f"=== 套用{'完成' if code == 0 else '完成但有項目失敗（見 ❌）'}；重開 Claude Code 對話後生效 ===")
+                except Exception as e:  # noqa: BLE001
+                    self._log(f"❌ 套用失敗：{type(e).__name__}: {e}；繼續檢查視窗程式（換成新版 exe 後再按「套用」）")
             # 3) exe 本身
             if not FROZEN:
                 self._log("原始碼模式：視窗程式隨 git pull 更新，不用換 exe")

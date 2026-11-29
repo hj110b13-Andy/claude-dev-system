@@ -2,6 +2,14 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.39.1（2026-11-29）
+
+使用者（附截圖：v0.32.4 exe 自動更新後跳出「RuntimeError: manifest schemaVersion 4 比本安裝器支援的 3 新」）：「這是甚麼錯誤?能修好嗎?」
+
+- **修正：舊版 exe 自動更新卡死**。原因：第 2 步「套用新版」在 exe 裡用內建的舊安裝程式碼讀已被 0.38.0 升到 schema 4 的 manifest 而丟例外，job 直接結束，第 3 步換 exe 沒跑到，舊 exe 永遠換不掉自己。改成：exe 內建安裝程式碼與 app/ 不同時，改用系統 Python 跑 app/ 的 `install.py update`（`appdir.update_argv`／`run_update`）；第 2 步失敗也照樣往下檢查並換 exe。已發出的 0.38.0 以前的 exe 修不到，需手動下載新 exe 一次。
+- 測試：`test_appdir.test_update_uses_new_installer_when_code_changed`、`test_run_update_logs_output_and_errors`。
+- 備註：全套測試時 `test_hooks.AnswerCheck.test_same_rules_as_stop_guard` 偶發失敗一次，單跑三次與重跑全套皆通過，未查到原因。
+
 ## 0.39.0（2026-11-29）
 
 使用者：「可以把這些加在視窗上，直接讓使用者設定。然後現在不論是回答或是過程，又很常出現英文了，我要一律都繁體中文。」
