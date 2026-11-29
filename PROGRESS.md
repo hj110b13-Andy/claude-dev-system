@@ -306,3 +306,11 @@
 - 裝不了、只能開頁的：Chrome 擴充（商店要使用者按）；登入 Claude 由使用者自己做。
 - 驗收：測試涵蓋按鈕動作與沒有 winget 的備案；更新 CHANGELOG、VERSION（次版號），發 Release；最終要在全新裝置實測。
 
+
+### 2026-11-29 查證問答與固定成本（0.33.0～0.38.0，細節見 CHANGELOG）
+
+- 決策：2026-11-29｜格式類守門（查證／建議／grep）不在 Stop 退回，改成送出前 `answer-check.py` 草稿檢查（一次 Bash）＋來源連結出處檢查｜使用者不要「下面多一段補充」，官方沒有能扣住整則回答的 hook｜code.claude.com/docs/en/hooks（Stop、MessageDisplay）
+- 決策：2026-11-29｜一般搜尋 `websearch.py` 起手，內建 WebSearch 只當退路（PreToolUse 擋第一次）｜規則原本互相矛盾｜web-quick.md A 段
+- 決策：2026-11-29｜core.md 精簡 5,713→2,767 字（原文 rules/core-archive.md）、skill 說明 1,297→637 字、安裝自動把 12 個 claude.ai 同步 skill 設 name-only｜降低每場固定成本｜實測固定開銷（裝了 vs safe-mode）14,628→7,391 token
+- 實測：10 題查證題裝了系統 10/10、沒裝 9/10（q2 Sonnet 快取價四次都照過期資料答錯）；腳本在 scratchpad（fact_eval.py），每題各跑 1 次、樣本小
+- 待辦（未做）：用量門檻與題組可再擴大；claude.ai 帳號那邊的連接器要不要關由使用者決定
