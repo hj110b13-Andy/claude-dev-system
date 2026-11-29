@@ -38,7 +38,6 @@ import os
 import re
 import sys
 import time
-import urllib.request
 
 DEFAULTS = {"fiveHourLimit": 85.0, "sevenDayLimit": 97.0, "checkTtl": 300, "checkTtlNear": 60, "alertRepeat": 600,
             "nearFiveHour": 70.0, "nearSevenDay": 90.0}
@@ -314,6 +313,7 @@ def save_state(s):
 
 
 def fetch():
+    import urllib.request  # 用到才載入：放在檔頭每次 hook 多 80～95 ms（連帶 http.client、email、tempfile），而大多數 hook 不查用量（2026-11-29 實測）
     with open(CRED, encoding="utf-8") as f:
         c = json.load(f)
     token = (c.get("claudeAiOauth") or {}).get("accessToken") or c.get("accessToken")

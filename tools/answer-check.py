@@ -99,8 +99,8 @@ def seen_text(transcript: str, now: float | None = None) -> str:
 
 
 def _norm_blob(text: str) -> str:
-    text = text.replace(chr(92) + "/", "/")  # JSON 裡跳脫過的斜線
-    return re.sub(r"https?://(www\.)?", "", text, flags=re.I).lower()
+    # 不必拿掉 https://www.：_norm 過的網址本來就不含它，留著照樣是子字串（2026-11-29：長對話裡這個 re.sub 佔檢查一半時間）
+    return text.replace(chr(92) + "/", "/").lower()  # JSON 裡跳脫過的斜線
 
 
 def unseen_urls(answer: str, seen: str) -> list[str]:

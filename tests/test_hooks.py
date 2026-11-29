@@ -1036,6 +1036,13 @@ class AnswerCheck(unittest.TestCase):
         tp.write_text(tp.read_text(encoding="utf-8") + chr(10) + json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": "https://x.y/a"}]}}), encoding="utf-8")
         self.assertEqual(self.run_file(ans, "你建議怎麼做？", transcript=tp), 0, "看過就放行")
 
+    def test_seen_url_with_embedded_url(self):
+        # 2026-11-29：_norm_blob 原本把對話紀錄裡所有 https:// 刪掉，網址參數裡夾的 https:// 也被刪，比對不到而誤判「沒看過」
+        seen = self.ac._norm_blob('{"content": "見 https:\\/\\/edgeone.ai\\/register?s_url=https:\\/\\/console.example-cloud.com\\/x 與 https://www.b.news-site.tw/p"}')
+        self.assertEqual(self.ac.unseen_urls("（[來源](https://edgeone.ai/register?s_url=https://console.example-cloud.com/x)）"
+                                             "（[來源](http://b.news-site.tw/p/)）（[來源](https://c.news-site.tw/no)）", seen),
+                         ["https://c.news-site.tw/no"])
+
     def test_same_rules_as_stop_guard(self):
         long = "說明" * 120
         self.assertEqual(self.run_file(long + "我建議先改門檻，2024 年漲了 30%。", "你建議怎麼做？"), 1)

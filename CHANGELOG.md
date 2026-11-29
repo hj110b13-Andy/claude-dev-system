@@ -2,6 +2,15 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.39.2（2026-11-29）
+
+使用者：「查一下為什麼時間變長了，還有看看用量與速度能不能在更優化」「有沒有辦法沒代價就優化?」
+
+- **hook 啟動加快（行為不變）**：`hooks/usage_guard.py` 檔頭的 `import urllib.request`（連帶 http.client、email、tempfile）佔每次 80～95 ms，只有查用量的 `fetch()` 用到 → 改成在 `fetch()` 裡才載入。PostToolUse 實測中位 181→97 ms（同一份輸入，輸出相同）；每次 Bash／Edit 等工具呼叫後、每則訊息送出時都會跑。
+- **送出前檢查加快並修誤判**：`tools/answer-check.py` 的 `_norm_blob` 原本對整段對話紀錄做 `re.sub` 拿掉 `https://www.`；比對用的網址本來就去掉了，留著照樣是子字串，改成只還原跳脫斜線＋轉小寫。用 6 份真實對話紀錄比對 2,193 個網址：`seen_text` 332→237 ms、1,793→1,628 ms 等；結果差 6 個，全是舊版誤判——網址參數裡夾 `https://`（如 `?s_url=https://…`）時舊版把紀錄裡的內層 `https://` 刪掉而比對不到。
+- 評估過但不做：搜尋結果去重——只去「內容或網址完全相同」只省 0.9% 印出字數；去掉網址參數再比可省 6%，但那些多半是同頁不同段落的摘錄，會少資訊。
+- 測試：`test_hooks.AnswerCheck.test_seen_url_with_embedded_url`。
+
 ## 0.39.1（2026-11-29）
 
 使用者（附截圖：v0.32.4 exe 自動更新後跳出「RuntimeError: manifest schemaVersion 4 比本安裝器支援的 3 新」）：「這是甚麼錯誤?能修好嗎?」
