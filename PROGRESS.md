@@ -323,3 +323,13 @@
 - 已修（0.39.1，Release 附件已確認）：安裝程式碼與 exe 內建不同時改用系統 Python 跑 `app/installer/install.py update`；第 2 步失敗也繼續換 exe。已部署的舊 exe 修不到，需手動換一次（這台 dist/ 已換成 v0.39.1，舊檔備份為 `.v0.32.4.bak`）。
 - 已查（2026-11-29）：`test_hooks.AnswerCheck.test_same_rules_as_stop_guard` 偶發失敗的根因是 `answer-check.py main()` 沒給 `--transcript` 時抓目前資料夾最新 .jsonl——就是跑測試那場真實 Claude 對話——與真實 websearch 存檔，`https://x.y` 有沒有出現過隨環境變。測試改成預設 `--no-provenance`、WS_DIR 指到暫存資料夾，另加 `test_main_provenance_uses_given_transcript` 用假紀錄測出處；只改 tests/，不升版。
 - 實測（2026-11-29 晚，0.39.1，同一套 10 題、各跑 1 次）：q10 裝了組被 API 安全機制擋下（`safeguards flagged this message`，非系統答錯），排除 q10 後 9 題：裝了 9/9、沒裝 8/9（q2 又答錯）；裝了 token 1,610,356→1,497,481、美元等值 2.47→2.30（比 0.37.0 降約 7%）、總秒 257.8→332.2（多 29%，工具呼叫 33 對 33，語言提醒 0 次觸發，原因未查明、樣本只 1 次）；沒裝 185.3 秒、1.89 美元。結果在本場 scratchpad `facteval-out-0391/summary.json`。
+
+### 2026-11-29 0.39.1 變慢原因與用量／速度優化研究（使用者：「查一下為什麼時間變長了，還有看看用量與速度能不能在更優化，去上網、GITHUB等多項管道都在查」）
+
+- 變慢原因（對話紀錄時間戳拆解）：工具時間 53→60 秒幾乎不變，模型時間 210→308 秒。API 輸出速度兩組都降：裝了 86→70 tok/s、沒裝 80→67 tok/s（19:45 比 14:05 慢約 17%）；裝了組多的約 93 秒中約 56 秒是 API 變慢、約 37 秒是輸出多 18%（18,098→21,328，單次樣本波動）。語言提醒 0 次觸發、過程說明只多 173 字元，不是 0.39 改動造成。
+- 費用組成（0.39.1 裝了、9 題）：寫快取 72%、輸出 17%、讀快取 11%（以 1 小時快取 $8/M 估算與實際 $2.305 相符）。
+- 送出前檢查：那一步占輸出 35%、模型時間 28%，草稿與最終回答各寫一次；評測 19 次檢查擋下 0 次，實際對話 34 次擋下 4 次（約 12%，漏標〔已查證〕3、漏來源 3、沒看過的網址 1）。
+- 開場固定內容：裝了 27.4k、沒裝 21.5k token（系統每場約 +5.9k）。websearch search 結果平均 5,578 字元，是內建 WebSearch（2,636）的 2 倍多。
+- 查證過的外部資料：快取 TTL 可用 `CLAUDE_CODE_PROMPT_CACHE_TTL`／`promptCacheTtl` 設 5m 或 1h，訂閱額度內主對話預設 1h（code.claude.com/docs/en/prompt-caching）；官方沒寫訂閱額度如何計 1h 寫入，互動使用常閒置超過 5 分鐘，不改。Fast mode Opus 5.5 最快 2.5 倍、單價 2 倍（anthropic.com/claude/opus）。jserv/cjk-token-reducer 以翻譯壓縮中日韓輸入（會把提問送 Google 翻譯，不採用），其 BPE 數據稱中文 2～3 倍 token（非 Claude 實測）。rtk-ai/rtk、Open330/context-compress 壓縮命令輸出。
+- 候選優化（未做，待使用者決定）：①送出前檢查改「只送含數字／建議的句子」或改 Stop 檢查（後者會在下面補段，使用者之前不要）；②思考改英文、回覆維持中文（規則原本要求思考用中文）；③websearch search 預設結果縮短（需重跑評測確認不增加 fetch 次數）；④需要快時用 /fast。
+
