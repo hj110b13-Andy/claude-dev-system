@@ -332,4 +332,5 @@
 - 開場固定內容：裝了 27.4k、沒裝 21.5k token（系統每場約 +5.9k）。websearch search 結果平均 5,578 字元，是內建 WebSearch（2,636）的 2 倍多。
 - 查證過的外部資料：快取 TTL 可用 `CLAUDE_CODE_PROMPT_CACHE_TTL`／`promptCacheTtl` 設 5m 或 1h，訂閱額度內主對話預設 1h（code.claude.com/docs/en/prompt-caching）；官方沒寫訂閱額度如何計 1h 寫入，互動使用常閒置超過 5 分鐘，不改。Fast mode Opus 5.5 最快 2.5 倍、單價 2 倍（anthropic.com/claude/opus）。jserv/cjk-token-reducer 以翻譯壓縮中日韓輸入（會把提問送 Google 翻譯，不採用），其 BPE 數據稱中文 2～3 倍 token（非 Claude 實測）。rtk-ai/rtk、Open330/context-compress 壓縮命令輸出。
 - 候選優化（未做，待使用者決定）：①送出前檢查改「只送含數字／建議的句子」或改 Stop 檢查（後者會在下面補段，使用者之前不要）；②思考改英文、回覆維持中文（規則原本要求思考用中文）；③websearch search 預設結果縮短（需重跑評測確認不增加 fetch 次數）；④需要快時用 /fast。
+- 0.39.2（2026-11-29，使用者：「有沒有辦法沒代價就優化?」）：做了兩項零代價改動——hook 延後載入 urllib（PostToolUse 181→97 ms）、answer-check `_norm_blob` 不再 re.sub（長對話快 10～30%，並修網址參數夾網址的誤判 6 例）。搜尋去重評估後不做（完全相同只省 0.9%）。送出前檢查「寫兩次」、思考語言、搜尋摘要長度都沒有零代價解法，仍待使用者決定。Release 附件已確認。
 
