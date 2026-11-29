@@ -95,14 +95,14 @@ class DefaultsMatchConfig(unittest.TestCase):
 class RulesStayInSync(unittest.TestCase):
     """core.md（每次請求都載入的短版）與細則之間。"""
 
-    PATROL = re.compile(r"prompt 固定為「(巡檢：.+?)」")
+    PATROL = re.compile(r"prompt 固定為「(巡檢：.+?)」|^PATROL_PROMPT = \"(巡檢：.+?)\"$", re.M)
 
     def test_patrol_prompt_identical_in_all_copies(self):
         found = {}
-        for rel in ("rules/core.md", "rules/core-detail.md", "rules/web-sources.md"):
+        for rel in ("hooks/usage_guard.py", "rules/core-detail.md", "rules/web-sources.md"):  # 0.37.0：core.md 不再帶固定 prompt，改由 hook 提醒帶出
             m = self.PATROL.search(read(rel))
             self.assertIsNotNone(m, f"{rel} 找不到巡檢的固定 prompt")
-            found[rel] = m.group(1)
+            found[rel] = m.group(1) or m.group(2)
         self.assertEqual(len(set(found.values())), 1, "巡檢固定 prompt 三處必須逐字相同（改一處要三處一起改）：" + "、".join(found))
 
     def test_every_detail_section_has_a_core_bullet(self):

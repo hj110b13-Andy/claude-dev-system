@@ -2,6 +2,18 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.37.0（2026-11-29）
+
+使用者：「把全域規則檔精簡，降低固定成本」（選「精簡規則檔＋skill 說明」）。
+
+- **固定成本實測**（最小對話「只回 OK」，裝了 vs `--safe-mode`）：裝了系統每場多寫 14,628 token 快取。用 `--append-system-prompt` 分開量：全域 CLAUDE.md 5,611 token（38%）、cds 11 個 skill 說明 1,453 token（10%）；其餘約 7,500 token（52%）是 claude.ai 帳號連結的 13 個 `anthropic-skills:*` 與 Claude Docs 工具，不是這套系統的（這台 589 份對話紀錄裡只用過 `anthropic-skills:chrome-browser` 4 次）。
+- 官方〈Best practices〉「Keep CLAUDE.md short」：CLAUDE.md 每場對話都載入，每一行都佔注意力（https://code.claude.com/docs/en/best-practices）。
+- **`rules/core.md` 5,713→2,767 字、40→23 行**：每條只留觸發條件、必做動作與可判定門檻；版本註記、實測經過、例子、說明搬走。精簡前全文逐字存到新檔 `rules/core-archive.md`（不自動載入）；`progress-diff.py` 比對舊版 100 句全部找得到、找不到 0。
+- **巡檢固定 prompt 不再放在 core.md**（約 250 字每場都帶）：改由 hook 的 `PATROL_PROMPT` 在【背景任務巡檢（hook）】提醒裡帶出——只在派出背景任務時出現；三處逐字相同的測試改檢查 hook、core-detail.md、web-sources.md。
+- 拿掉的獨立條目（內容仍在 core-archive.md／細則檔）：「省 token」、「長對話」（壓縮後 hook 會注入開工清單）、「用量收尾」併入「工具後提醒」、「先界定範圍／新增優先於改核心／唯一來源」合併成「範圍與設計」、「純重構／驗證要獨立」合併成「驗證」。
+- **11 個 cds skill 的 description 1,297→637 字**：只留做什麼、什麼時候用；舊 description 逐字搬進各 SKILL.md 內文開頭（叫用時才讀），progress-diff 每個 skill 唯一「找不到」的就是那行 `description:`，已確認全文逐字在內文。
+- 同步：web-quick.md E 段、core-detail.md 開頭、PROJECT-STATUS.md、rules/README.md。
+
 ## 0.36.1（2026-11-29）
 
 使用者：「把那個 README 連結的漏洞補上」（0.36.0 實測 q3 回答寫成 `[README](網址)`，來源出處檢查只認文字含「來源／source」的連結，所以沒查到）。

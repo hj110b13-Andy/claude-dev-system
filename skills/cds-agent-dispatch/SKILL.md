@@ -1,7 +1,10 @@
 ---
 name: cds-agent-dispatch
-description: 派 agent 前決定模型（opus／sonnet／haiku）與努力程度（low／medium／high／xhigh）並寫齊派工規格。任何專案在呼叫 Agent 工具派工前使用；專案若有自己的派工 skill，以專案版為準。
+description: 派 agent 前選模型與努力程度、寫齊派工規格。呼叫 Agent 工具前使用；專案有自己的派工 skill 時以專案版為準。
 ---
+
+> 0.37.0 前的完整 description（精簡後搬到這裡，內容不變）：派 agent 前決定模型（opus／sonnet／haiku）與努力程度（low／medium／high／xhigh）並寫齊派工規格。任何專案在呼叫 Agent 工具派工前使用；專案若有自己的派工 skill，以專案版為準。
+
 
 # 派工模型與努力程度（通用版，claude-dev-system）
 

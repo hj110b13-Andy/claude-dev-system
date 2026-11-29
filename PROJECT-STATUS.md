@@ -59,7 +59,7 @@ Linux 與 macOS 的單元測試要手動觸發：推到 `ci/all-os/<名稱>` 分
 
 - 改完跑 `python -m unittest discover -s tests`；更新 `config/VERSION` 與 `CHANGELOG.md`；發布照 `CLAUDE.md`〈改這個 repo 時〉。tag 必須等於 `v`＋`config/VERSION`，否則發布流程會擋下。
 - 加新的 hook 標籤：要同時加進 `rules/workflow.md`〈hook 標籤對照〉（有測試會擋）。
-- 改 `rules/core.md`：`core-detail.md` 要同步；巡檢的固定 prompt 三處要逐字相同（有測試會擋）。
+- 改 `rules/core.md`：`core-detail.md` 要同步；巡檢的固定 prompt 三處要逐字相同（hook 的 `PATROL_PROMPT`、core-detail.md、web-sources.md；有測試會擋）。
 - 改 README、docs 裡的數字或清單：`tests/test_docs_consistency.py` 會比對程式的唯一來源。
 - 模組間出現循環匯入：`tests/test_project_gate.py` 會擋。
 - 改到被多處引用的介面（hook 與 `tools/` 之間的動態載入、`commands` 給視窗用的函式）前，先看 `docs/ARCHITECTURE.md` 第四節列的跨檔引用。

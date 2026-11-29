@@ -1,7 +1,10 @@
 ---
 name: cds-doc-governance
-description: 文件與規則治理：精簡、搬移、合併 CLAUDE.md／PROGRESS／規則檔時逐句比對不遺漏，維持規則分層。要瘦身或重排任何紀錄、規則、交接文件時使用。
+description: 精簡、搬移、合併 CLAUDE.md、PROGRESS、規則或交接文件時使用：逐句比對不遺漏、維持規則分層。
 ---
+
+> 0.37.0 前的完整 description（精簡後搬到這裡，內容不變）：文件與規則治理：精簡、搬移、合併 CLAUDE.md／PROGRESS／規則檔時逐句比對不遺漏，維持規則分層。要瘦身或重排任何紀錄、規則、交接文件時使用。
+
 
 # 文件治理（claude-dev-system）
 

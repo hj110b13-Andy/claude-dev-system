@@ -232,7 +232,7 @@ class Preservation(Base):
     def test_user_modified_block_and_config_preserved_on_update(self):
         self.lay.claude_md.write_text(USER_MD, encoding="utf-8")
         self.install()
-        md = self.lay.claude_md.read_text(encoding="utf-8").replace("先界定範圍再動手", "先界定範圍再動手（我改過）")
+        md = self.lay.claude_md.read_text(encoding="utf-8").replace("範圍與設計", "範圍與設計（我改過）")
         self.lay.claude_md.write_text(md, encoding="utf-8")
         cfg = self.lay.payload / "config" / "dispatch-config.json"
         cfg.write_text(cfg.read_text(encoding="utf-8").replace('"fiveHour": 85', '"fiveHour": 81'), encoding="utf-8")

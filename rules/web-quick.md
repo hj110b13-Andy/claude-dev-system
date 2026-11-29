@@ -49,4 +49,4 @@
 
 ## E. 背景任務巡檢
 
-core.md 的巡檢條已含完整 prompt；設定位置與「只看得到這場對話的任務」等限制在 web-sources.md 第 11 節。
+巡檢的固定 prompt 由【背景任務巡檢（hook）】提醒帶出（0.37.0 起不放在 core.md），原文也在 core-detail.md〈背景任務巡檢〉；設定位置與「只看得到這場對話的任務」等限制在 web-sources.md 第 11 節。

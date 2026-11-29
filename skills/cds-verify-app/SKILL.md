@@ -1,7 +1,10 @@
 ---
 name: cds-verify-app
-description: 替有畫面或可啟動服務的專案生成一份專案自己的驗證 skill（怎麼啟動、怎麼確認活著、每個功能怎麼走、留什麼證據、怎麼清理，附功能↔檔案地圖），之後每次改動照地圖只驗相關功能。使用者說「建驗證 skill」、專案 CLAUDE.md 要求實際開頁驗證、或改到網頁／服務而專案還沒有 verify skill 時使用。
+description: 替有畫面或可啟動服務的專案生成專案自己的驗證 skill（附功能↔檔案地圖）。使用者要求、或改到網頁／服務而專案還沒有 verify skill 時使用。
 ---
+
+> 0.37.0 前的完整 description（精簡後搬到這裡，內容不變）：替有畫面或可啟動服務的專案生成一份專案自己的驗證 skill（怎麼啟動、怎麼確認活著、每個功能怎麼走、留什麼證據、怎麼清理，附功能↔檔案地圖），之後每次改動照地圖只驗相關功能。使用者說「建驗證 skill」、專案 CLAUDE.md 要求實際開頁驗證、或改到網頁／服務而專案還沒有 verify skill 時使用。
+
 
 # 專案驗證 skill 生成器（claude-dev-system；借鏡 pstack 的 create-verification-skill）
 

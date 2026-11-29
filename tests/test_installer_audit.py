@@ -528,7 +528,7 @@ class IN11_StaleNewFiles(Base):
         orig = p.read_bytes()
         p.write_bytes(orig + b"x")
         md_orig = self.lay.claude_md.read_text(encoding="utf-8")
-        self.lay.claude_md.write_text(md_orig.replace("先界定範圍再動手", "先界定範圍再動手（改）"), encoding="utf-8")
+        self.lay.claude_md.write_text(md_orig.replace("範圍與設計", "範圍與設計（改）"), encoding="utf-8")
         self.install(mode="update")
         nfile = p.with_name("core.md.new")
         bfile = self.lay.payload / "CLAUDE-block.new.md"

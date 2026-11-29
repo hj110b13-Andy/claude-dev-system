@@ -1280,7 +1280,9 @@ def _background_task_id(payload):
     return m.group(1) if m else ""
 
 
-PATROL_MARK = "巡檢"  # core.md 固定的巡檢排程 prompt 以這兩個字開頭
+PATROL_MARK = "巡檢"  # 固定的巡檢排程 prompt 以這兩個字開頭
+# 0.37.0：固定 prompt 原本寫在 core.md（每場對話都載入約 250 字），改由派出背景任務時的提醒帶出；core-detail.md、web-sources.md 同一句逐字相同（tests 檢查）
+PATROL_PROMPT = "巡檢：列出所有進行中的背景任務與 agent，逐一讀最新輸出；已結束或出錯的立刻處理（收結果、TaskStop、重派或回報使用者），仍在跑的只記一行進度；跑 `py -3 ~/.claude/claude-dev-system/tools/procs.py` 看有沒有已結束 agent 留下的長時間程序（有就告訴使用者 PID，不自動結束）；並檢查延後清單（`py -3 ~/.claude/claude-dev-system/tools/resgate.py next`，記憶體夠就依登記順序開跑）；全部結束就 CronDelete 這個排程"
 
 
 def patrol_sync(payload):
@@ -1362,7 +1364,7 @@ def tool_reminders(payload):
             en, mins = _task_check(cwd)
             if en and not sess.get("patrol") and once("taskcheck|" + tid if tid else "taskcheck"):
                 out.append(f"【背景任務巡檢（hook）】剛派出背景任務，taskCheck.enabled=true → 先 `CronList`，這場對話還沒有巡檢排程就用 `CronCreate` 建每 {mins} 分鐘一次，"
-                           "prompt 用 core.md「背景任務巡檢」那句固定文字；全部結束就 `CronDelete`。子 agent 忽略此則。" + _deferred_hint(cwd))
+                           "prompt 固定為「" + PATROL_PROMPT + "」；全部結束就 `CronDelete`。子 agent 忽略此則。" + _deferred_hint(cwd))
         if name in ("Bash", "PowerShell"):
             if "websearch.py" in str(ti.get("command") or ""):
                 sess["ws"] = 1  # 0.33.0：websearch_guard 看這個——跑過腳本後內建 WebSearch 就是合法的退路

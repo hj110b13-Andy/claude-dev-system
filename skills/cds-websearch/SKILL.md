@@ -1,7 +1,10 @@
 ---
 name: cds-websearch
-description: 上網搜尋、抓網頁整頁、查程式庫文件（context7）、GitHub repo（deepwiki）、微軟文件（mslearn）時用：跑 tools/websearch.py 呼叫 parallel／exa／tavily／firecrawl 等服務，免費優先、限流自動換金鑰版，大結果存檔。用到才載入，不佔常駐 context。
+description: 上網搜尋、抓整頁、查程式庫文件、GitHub repo、微軟文件時使用：跑 tools/websearch.py。
 ---
+
+> 0.37.0 前的完整 description（精簡後搬到這裡，內容不變）：上網搜尋、抓網頁整頁、查程式庫文件（context7）、GitHub repo（deepwiki）、微軟文件（mslearn）時用：跑 tools/websearch.py 呼叫 parallel／exa／tavily／firecrawl 等服務，免費優先、限流自動換金鑰版，大結果存檔。用到才載入，不佔常駐 context。
+
 
 # cds-websearch：用到才呼叫的搜尋與抓頁
 
