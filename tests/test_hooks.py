@@ -1015,11 +1015,26 @@ class AnswerCheck(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        # 不可讀到真實的 websearch 存檔與對話紀錄：main() 沒給 --transcript 會抓目前資料夾最新的 .jsonl（跑測試的那場 Claude 對話），結果隨環境變
+        old_ws = self.ac.WS_DIR
+        self.ac.WS_DIR = str(self.tmp / "ws")
+        self.addCleanup(setattr, self.ac, "WS_DIR", old_ws)
 
-    def run_file(self, text, prompt=None):
+    def run_file(self, text, prompt=None, transcript=None):
+        """transcript=None：不查網址出處（只測守門規則）；給路徑：用那份假對話紀錄查出處。"""
         f = self.tmp / "d.md"
         f.write_text(text, encoding="utf-8")
-        return self.ac.main(["--file", str(f)] + (["--prompt", prompt] if prompt else []))
+        extra = ["--transcript", str(transcript)] if transcript else ["--no-provenance"]
+        return self.ac.main(["--file", str(f)] + (["--prompt", prompt] if prompt else []) + extra)
+
+    def test_main_provenance_uses_given_transcript(self):
+        # 2026-11-29：test_same_rules_as_stop_guard 在全套測試偶發失敗——main() 讀到真實對話紀錄；改成明確給紀錄
+        ans = "說明" * 120 + "我建議先改門檻〔已查證〕（[來源](https://x.y/a)），2024 年漲了 30%（[來源](https://x.y/a)）。"
+        tp = self.tmp / "t.jsonl"
+        tp.write_text(json.dumps({"type": "user", "message": {"content": "你建議怎麼做？"}}), encoding="utf-8")
+        self.assertEqual(self.run_file(ans, "你建議怎麼做？", transcript=tp), 1, "對話沒看過的網址要擋")
+        tp.write_text(tp.read_text(encoding="utf-8") + chr(10) + json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": "https://x.y/a"}]}}), encoding="utf-8")
+        self.assertEqual(self.run_file(ans, "你建議怎麼做？", transcript=tp), 0, "看過就放行")
 
     def test_same_rules_as_stop_guard(self):
         long = "說明" * 120

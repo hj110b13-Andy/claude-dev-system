@@ -321,4 +321,4 @@
 - 現象：v0.32.4 exe 按自動更新 → `app/` 已更新為 v0.39.0 → 「套用新版到 Claude Code」時丟 `RuntimeError: manifest schemaVersion 4 比本安裝器支援的 3 新`。
 - 根因：`installer/gui.py` `_ask_update.job` 第 2 步 `gm.read_state` 在 exe 內用的是 exe 內建的舊 `manifest.py`（MANIFEST_SCHEMA=3），而 manifest 已被 0.38.0 升到 4；例外直接結束 job，第 3 步（換 exe）沒跑到，所以舊 exe 永遠換不掉自己。
 - 已修（0.39.1，Release 附件已確認）：安裝程式碼與 exe 內建不同時改用系統 Python 跑 `app/installer/install.py update`；第 2 步失敗也繼續換 exe。已部署的舊 exe 修不到，需手動換一次（這台 dist/ 已換成 v0.39.1，舊檔備份為 `.v0.32.4.bak`）。
-- 待查：全套測試時 `test_hooks.AnswerCheck.test_same_rules_as_stop_guard` 偶發失敗一次（單跑與重跑皆過）。
+- 已查（2026-11-29）：`test_hooks.AnswerCheck.test_same_rules_as_stop_guard` 偶發失敗的根因是 `answer-check.py main()` 沒給 `--transcript` 時抓目前資料夾最新 .jsonl——就是跑測試那場真實 Claude 對話——與真實 websearch 存檔，`https://x.y` 有沒有出現過隨環境變。測試改成預設 `--no-provenance`、WS_DIR 指到暫存資料夾，另加 `test_main_provenance_uses_given_transcript` 用假紀錄測出處；只改 tests/，不升版。
