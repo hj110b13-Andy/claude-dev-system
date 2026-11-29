@@ -264,14 +264,47 @@ def _sync_settings(lay: Layout, python: str, old: dict, new: dict, log: list) ->
         log.append("用量守門 hook：已依本機偏好關閉（local.json usageGuard=false），不註冊")
     else:
         s2, rec = settings_ops.add_hooks(cleaned, settings_ops.hook_command(python, script))
-    new["settings"] = {**rec, "createdFile": bool(old["settings"].get("createdFile")) or (not existed and bool(s2))}
+    s2, ov_added, ov_kept = _sync_skill_overrides(lay, s2, old, log)
+    new["settings"] = {**rec, "createdFile": bool(old["settings"].get("createdFile")) or (not existed and bool(s2)),
+                       "skillOverridesAdded": ov_kept}
     for x in rec["hooksSkippedExisting"]:
         log.append(f"{WARN} {x['event']} 已有使用者自己的 usage_guard hook，不重複註冊：{x['command']}")
     if s2 != s:
         write_json(lay.settings, s2)
         log.extend(f"settings.json 新增 hook {h['event']}：{h['command']}" for h in rec["hooksAdded"])
+        if ov_added:
+            log.append(f"settings.json 新增 skillOverrides {len(ov_added)} 項（{'、'.join(sorted(set(ov_added.values())))}）：" + "、".join(ov_added))
     else:
         log.append("settings.json 無需變更（未寫入）")
+
+
+def skill_overrides_wanted(lay: Layout) -> dict:
+    """要寫進 settings.json 的 skillOverrides（唯一來源 config/skill-overrides.json；先讀已安裝的副本，沒有再讀 repo）。
+    local.json 的 skillOverrides=false＝這台不要。"""
+    try:
+        if web.load_local(lay).get("skillOverrides", True) is False:
+            return {}
+    except ValueError:
+        pass
+    for p in (lay.payload / "config" / "skill-overrides.json", REPO / "config" / "skill-overrides.json"):
+        if p.exists():
+            ov = (read_json(p) or {}).get("overrides") or {}
+            return {str(k): str(v) for k, v in ov.items()} if isinstance(ov, dict) else {}
+    return {}
+
+
+def _sync_skill_overrides(lay: Layout, s: dict, old: dict, log: list) -> tuple:
+    """先移除上次本工具加、值沒被改過的項目，再補清單裡還沒有的；回 (新 settings, 這次新加的, manifest 要記的全部本工具項目)。
+    已經在 settings.json 而且不是本工具加的項目（例如使用者手動設過）不碰、不記。"""
+    prev = old["settings"].get("skillOverridesAdded") or {}
+    cleaned, _ = settings_ops.remove_skill_overrides(s, prev)
+    wanted = skill_overrides_wanted(lay)
+    s2, added = settings_ops.add_skill_overrides(cleaned, wanted)
+    kept = {k: v for k, v in added.items()}
+    newly = {k: v for k, v in added.items() if prev.get(k) != v}  # 上次就有、這次重新放回的不算「新增」，log 不重複印
+    if not wanted and prev:
+        log.append("skillOverrides：已依本機偏好關閉（local.json skillOverrides=false），移除本工具加過的項目")
+    return s2, newly, kept
 
 
 def _sync_claude_md(lay: Layout, repo: Path, version: str, old: dict, new: dict, force: bool, log: list) -> None:
@@ -580,6 +613,8 @@ def uninstall(lay: Layout, force: bool = False, restore_backup: bool = False, ru
         removed += [f"env {k}" for k in env_removed]
         s2, lang_removed = _drop_own_language(lay, s2)
         removed += lang_removed
+        s2, ov_removed = settings_ops.remove_skill_overrides(s2, m["settings"].get("skillOverridesAdded"))
+        removed += [f"設定 skillOverrides {k}" for k in ov_removed]
         if removed:
             first = pre_install_backup(m)
             if m["settings"].get("createdFile") and s2 == {}:

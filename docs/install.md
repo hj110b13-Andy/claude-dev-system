@@ -20,6 +20,7 @@
 - 不會覆蓋同名但不是本工具裝的 skill 資料夾（會印 ⚠️ 並略過）。
 - 已有你自己的 `usage_guard.py` hook 時不重複註冊（verify 會顯示「使用者既有條目在作用」）。想改由本工具管理：先從 settings.json 移除你自己掛 `usage_guard.py` 的那幾條（原寫「那兩條」，是只有兩個事件時的說法；現在本工具掛 7 個事件），再 `update`。
 - 安裝或更新前會先檢查 `settings.json`（要是合法 JSON、最外層是物件、沒有 BOM）與 `CLAUDE.md`（要是 UTF-8、本工具的區塊標記成對且只有一組）；不合格就整個不動、印出是哪個檔與原因（0.27.0 起；之前會裝到一半才失敗）。同一個設定目錄同時只允許一個安裝／更新／解除安裝在跑，第二個會印「另一個安裝程序正在執行」並以結束碼 2 結束。
+- `skillOverrides`（0.38.0，官方鍵）：只補 `config/skill-overrides.json` 列的、你 settings.json 裡還沒有的名稱；你自己設過的值不覆蓋、也不記成本工具的；manifest 的 `settings.skillOverridesAdded` 記本工具加了哪些，解除安裝只移除那些而且值沒被改過的。`local.json` 的 `"skillOverrides": false`＝這台不要（下次 update 會移除本工具加過的）。
 - 不在 settings.json 加任何非官方鍵；版本與安裝紀錄放在 `~/.claude/claude-dev-system/manifest.json`。
 - 不碰 MCP 設定與 `env`——除非你加 `--with-web`（或之後跑 `install.py web`）；那時也只用官方 `claude mcp add --scope user` 註冊、只寫 `env` 裡本工具登記的鍵，見 `docs/web-sources.md`。
 - 不 pip 裝任何套件——除非你加 `--with-video`（或之後跑 `install.py video`）；那時用執行安裝器的 Python 裝 `config/video.json` 列的套件，`video --off` 只取消登記不解除安裝，見 `docs/video.md`。

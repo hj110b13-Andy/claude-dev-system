@@ -2,6 +2,17 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.38.0（2026-11-29）
+
+使用者：「好，照 name-only 改」「其他電腦也要照這樣設定，幫我寫進安裝流程」。
+
+- **install／update 自動設定 `skillOverrides`**（官方鍵，https://code.claude.com/docs/en/settings-reference#skilloverrides）：把 12 個 claude.ai 同步 skill（built-in-browser、computer-use、deep-research、docs、docx、google-workspace、import-memory、morning、pdf、pptx、skill-creator、xlsx）設成 `name-only`——只列名稱、不帶說明，功能都在、點名就能用；`chrome-browser` 不在清單（Claude in Chrome 有在用）。實測（只回 OK 的最小對話，寫快取）每場固定成本 14,284→11,561 token；設成 `off` 是 11,397，`name-only` 拿到 94% 的節省而不讓功能消失。
+- 清單唯一來源：新檔 `config/skill-overrides.json`（裝到 `~/.claude/claude-dev-system/config/`）。
+- 安全規則：只補 settings.json 還沒有的名稱，使用者自己設過的值（不論什麼）不覆蓋、不記；manifest `settings.skillOverridesAdded` 記本工具加了哪些；update 時先移除上次加、值沒被改過的再重補（使用者改過的不改回）；uninstall 只移除本工具加、值沒改過的，變空就移除整個 `skillOverrides` 鍵。`local.json` 的 `"skillOverrides": false`＝這台不要。
+- `MANIFEST_SCHEMA` 3→4，新增遷移 `_m3_to_4`（settings 補 `skillOverridesAdded: {}`）；docs/ARCHITECTURE.md、compatibility.md、update.md 的遷移鏈改 0→1→2→3→4。
+- 文件：README「安裝」⑤與新裝置流程第 7 步、docs/install.md。
+- 測試：`test_installer.SkillOverridesInstall`（安裝後逐鍵相等還原、使用者值保留與不移除、local.json 關閉、3→4 遷移）、`SkillOverridesUnits`；`Preservation.test_existing_usage_guard_hook_not_duplicated` 改成驗「hooks 一字不動、只多 skillOverrides」。
+
 ## 0.37.0（2026-11-29）
 
 使用者：「把全域規則檔精簡，降低固定成本」（選「精簡規則檔＋skill 說明」）。

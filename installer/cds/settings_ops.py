@@ -92,3 +92,37 @@ def remove_marked(settings: dict, created_keys: list[str] | None = None) -> tupl
     if not hooks and "hooks" in created:
         del s["hooks"]
     return s, removed
+
+
+# 0.38.0：skillOverrides（官方鍵，https://code.claude.com/docs/en/settings-reference#skilloverrides）。清單唯一來源 config/skill-overrides.json。
+SKILL_OVERRIDES_KEY = "skillOverrides"
+
+
+def add_skill_overrides(settings: dict, wanted: dict) -> tuple[dict, dict]:
+    """回傳 (新 settings, 本次加的 {名稱: 值})。只補還沒有的名稱：使用者自己設過的值（不論是什麼）都不覆蓋。不修改傳入物件。"""
+    s = copy.deepcopy(settings)
+    cur = s.get(SKILL_OVERRIDES_KEY)
+    if cur is not None and not isinstance(cur, dict):
+        return s, {}  # 型別不對：不碰使用者的檔
+    cur = dict(cur or {})
+    added = {k: v for k, v in (wanted or {}).items() if k not in cur}
+    if added:
+        cur.update(added)
+        s[SKILL_OVERRIDES_KEY] = cur
+    return s, added
+
+
+def remove_skill_overrides(settings: dict, added: dict | None) -> tuple[dict, list[str]]:
+    """只移除本工具加的、而且值沒被改過的名稱；因此變空就連 skillOverrides 鍵一起移除。回傳 (新 settings, 移除的名稱)。"""
+    s = copy.deepcopy(settings)
+    cur = s.get(SKILL_OVERRIDES_KEY)
+    if not isinstance(cur, dict) or not added:
+        return s, []
+    removed = [k for k, v in added.items() if cur.get(k) == v]
+    for k in removed:
+        cur.pop(k)
+    if cur:
+        s[SKILL_OVERRIDES_KEY] = cur
+    else:
+        s.pop(SKILL_OVERRIDES_KEY, None)
+    return s, removed

@@ -1,0 +1,17 @@
+{
+  "$說明": "0.38.0：install／update 時寫進 ~/.claude/settings.json 的 skillOverrides（官方鍵：https://code.claude.com/docs/en/settings-reference#skilloverrides）。只補 settings.json 還沒有的項目，使用者自己設過的值不覆蓋；uninstall 只移除本工具加的、而且值沒被改過的項目。local.json 的 skillOverrides=false 可整個關掉。name-only＝Claude 只看到名稱、不看說明，功能都還在，點名就能用。來源：使用者 2026-11-29「好，照 name-only 改」「其他電腦也要照這樣設定，幫我寫進安裝流程」；實測每場對話固定成本 14,284→11,561 token（只回 OK 的最小對話，寫快取）。chrome-browser 不在清單：Claude in Chrome 有在用，保留完整說明。",
+  "overrides": {
+    "anthropic-skills:built-in-browser": "name-only",
+    "anthropic-skills:computer-use": "name-only",
+    "anthropic-skills:deep-research": "name-only",
+    "anthropic-skills:docs": "name-only",
+    "anthropic-skills:docx": "name-only",
+    "anthropic-skills:google-workspace": "name-only",
+    "anthropic-skills:import-memory": "name-only",
+    "anthropic-skills:morning": "name-only",
+    "anthropic-skills:pdf": "name-only",
+    "anthropic-skills:pptx": "name-only",
+    "anthropic-skills:skill-creator": "name-only",
+    "anthropic-skills:xlsx": "name-only"
+  }
+}

@@ -44,7 +44,7 @@ selfupdate_exe.py ─▶ appdir
 - **settings.json**：只新增／移除指令結尾帶 `# claude-dev-system` 的 hook；`permissions`、`model` 等其他鍵不碰。事件清單的唯一來源是 `settings_ops.HOOK_SPECS`。
 - **聯網來源**（`web.py`）：定義在 `config/web-sources.json`；用官方 `claude mcp add／remove --scope user` 註冊（`~/.claude.json` 只讀不寫）；金鑰與開關偏好在 `config/local.json`（不進 repo、不進 manifest 的檔案清單、update／uninstall 不動），所有輸出經 `web.mask` 遮掉金鑰。
 - **verify** 是唯讀檢查：版本、每個檔的雜湊（與紀錄、與 repo）、hook 條目、hook 用的 Python、CLAUDE.md 區塊、skills、Claude Code 版本是否在 `config/compat.json` 的範圍。
-- **manifest 結構版本**：`MANIFEST_SCHEMA`＝3，`manifest.MIGRATIONS` 逐版遷移（0→1→2→3）；讀到比自己新的版本就停。
+- **manifest 結構版本**：`MANIFEST_SCHEMA`＝4，`manifest.MIGRATIONS` 逐版遷移（0→1→2→3→4）；讀到比自己新的版本就停。
 
 ## 三、設定視窗與自我更新
 

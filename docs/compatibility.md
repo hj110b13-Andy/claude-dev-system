@@ -16,5 +16,5 @@
 - plugin／marketplace：本 repo 不再附任何 mod（task-board 屬 Stock-web 專案，已移回該專案 `tools/claude-setup/`，0.6.3）。
 
 ## 設定檔版本
-- `manifest.json`、`compat.json`、`dispatch-config.json` 皆有 `schemaVersion`。manifest 遷移在 `installer/cds/manifest.py`（`MIGRATIONS`，目前 0→1→2→3，`MANIFEST_SCHEMA` 是 3；這裡原寫「目前含 0→1 範例」）。
+- `manifest.json`、`compat.json`、`dispatch-config.json` 皆有 `schemaVersion`。manifest 遷移在 `installer/cds/manifest.py`（`MIGRATIONS`，目前 0→1→2→3→4，`MANIFEST_SCHEMA` 是 3；這裡原寫「目前含 0→1 範例」）。
 - Claude Code 升到 3.x 時 `check`／`verify` 會標 ❌，需先在新版實測後放寬 `compat.json`。

@@ -19,7 +19,8 @@ def empty() -> dict:
         "userEditable": [],     # 使用者可改的檔：update／uninstall 偵測到改動時保留
         "skills": [],
         "claudeMd": {"blockSha256": None, "sep": "", "createdFile": False},
-        "settings": {"hooksAdded": [], "hooksSkippedExisting": [], "createdKeys": [], "createdFile": False},
+        "settings": {"hooksAdded": [], "hooksSkippedExisting": [], "createdKeys": [], "createdFile": False,
+                     "skillOverridesAdded": {}},  # 0.38.0：本工具寫進 settings.json skillOverrides 的 {名稱: 值}
         "web": {"enabled": False, "mcpAdded": [], "envCreatedKeys": [], "skipped": []},  # 聯網來源（選用）
         "video": {"enabled": False, "packages": [], "python": None},  # 影片來源（選用；0.5.0）
         "backups": [],
@@ -52,7 +53,16 @@ def _m2_to_3(m: dict) -> dict:
     return m
 
 
-MIGRATIONS = {0: _m0_to_1, 1: _m1_to_2, 2: _m2_to_3}  # 新增 schema 版本時在這裡加 {舊版: 函式}，並寫進 CHANGELOG
+def _m3_to_4(m: dict) -> dict:
+    """3 → 4：settings 補 skillOverridesAdded（0.38.0）；舊安裝沒加過任何項目。"""
+    st = m.setdefault("settings", empty()["settings"])
+    if isinstance(st, dict):
+        st.setdefault("skillOverridesAdded", {})
+    m["schemaVersion"] = 4
+    return m
+
+
+MIGRATIONS = {0: _m0_to_1, 1: _m1_to_2, 2: _m2_to_3, 3: _m3_to_4}  # 新增 schema 版本時在這裡加 {舊版: 函式}，並寫進 CHANGELOG
 
 
 def migrate(m: dict) -> dict:

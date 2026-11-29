@@ -15,7 +15,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "installer"))
 
-from cds import claudemd, commands, manifest as mf, web  # noqa: E402
+from cds import claudemd, commands, manifest as mf, settings_ops, web  # noqa: E402
 from cds.paths import Layout  # noqa: E402
 
 PY = Path(sys.executable).as_posix()
@@ -223,7 +223,10 @@ class Preservation(Base):
         raw = json.dumps(s, indent=2)
         self.write_settings(None, raw)
         self.install()
-        self.assertEqual(self.lay.settings.read_text(encoding="utf-8"), raw, "已有同功能 hook 時不應寫 settings.json")
+        after = self.settings()
+        self.assertEqual(after["hooks"], s["hooks"], "已有同功能 hook 時不重複註冊、hooks 一字不動")
+        self.assertEqual({k: v for k, v in after.items() if k != "skillOverrides"}, s,
+                         "0.38.0 起只會多出 skillOverrides，其他鍵不動")
         code, out = self.verify()
         self.assertEqual(code, 0, "\n".join(out))
         commands.uninstall(self.lay)
@@ -335,7 +338,7 @@ class Units(unittest.TestCase):
 
     def test_manifest_migration_from_v0(self):
         m = mf.migrate({"version": "0.0.9", "files": {"a": "b"}})
-        self.assertEqual(m["schemaVersion"], 3)
+        self.assertEqual(m["schemaVersion"], 4)
         self.assertEqual(m["files"], {"a": "b"})
         self.assertIn("settings", m)
         self.assertEqual(m["web"], {"enabled": False, "mcpAdded": [], "envCreatedKeys": [], "skipped": []})
@@ -343,14 +346,14 @@ class Units(unittest.TestCase):
 
     def test_manifest_migration_from_v1_keeps_fields(self):
         m = mf.migrate({"schemaVersion": 1, "version": "0.2.1", "files": {"a": "b"}, "skills": ["x"]})
-        self.assertEqual(m["schemaVersion"], 3)
+        self.assertEqual(m["schemaVersion"], 4)
         self.assertEqual(m["skills"], ["x"])
         self.assertFalse(m["web"]["enabled"])
         self.assertFalse(m["video"]["enabled"])
 
     def test_manifest_migration_from_v2_keeps_web(self):
         m = mf.migrate({"schemaVersion": 2, "version": "0.4.9", "files": {}, "web": {"enabled": True, "mcpAdded": ["exa"], "envCreatedKeys": [], "skipped": []}})
-        self.assertEqual(m["schemaVersion"], 3)
+        self.assertEqual(m["schemaVersion"], 4)
         self.assertEqual(m["web"]["mcpAdded"], ["exa"])
         self.assertFalse(m["video"]["enabled"])
 
@@ -764,6 +767,69 @@ class VideoSource(Base):
         self.assertEqual(code, 0, "\n".join(out))
         self.assertTrue(any("影片金鑰：gemini, youtube" in x for x in out))
         self.assertFalse(any("AIzaX" in x or "AQ.Y" in x for x in out), "金鑰值不得出現在輸出")
+
+
+class SkillOverridesInstall(Base):
+    """0.38.0：install／update 把 config/skill-overrides.json 寫進 settings.json 的 skillOverrides；使用者的值不覆蓋；uninstall 只移除本工具加、沒改過的。"""
+
+    def wanted(self):
+        return json.loads((REPO / "config" / "skill-overrides.json").read_text(encoding="utf-8"))["overrides"]
+
+    def test_install_adds_and_uninstall_restores_exactly(self):
+        self.write_settings(USER_SETTINGS)
+        self.install()
+        s = self.settings()
+        self.assertEqual(s["skillOverrides"], self.wanted())
+        self.assertNotIn("anthropic-skills:chrome-browser", s["skillOverrides"], "chrome-browser 保留完整說明")
+        self.assertEqual(mf.load(self.lay.manifest)["settings"]["skillOverridesAdded"], self.wanted())
+        self.install(mode="update")
+        self.assertEqual(self.settings()["skillOverrides"], self.wanted(), "update 重新套用、結果不變")
+        commands.uninstall(self.lay)
+        self.assertEqual(self.settings(), USER_SETTINGS, "解除安裝後與原檔逐鍵相等（skillOverrides 整個移除）")
+
+    def test_user_values_kept_and_not_removed(self):
+        u = copy.deepcopy(USER_SETTINGS)
+        u["skillOverrides"] = {"anthropic-skills:pdf": "on", "my-skill": "off"}
+        self.write_settings(u)
+        self.install()
+        s = self.settings()["skillOverrides"]
+        self.assertEqual(s["anthropic-skills:pdf"], "on", "使用者自己設的值不覆蓋")
+        self.assertEqual(s["my-skill"], "off")
+        self.assertEqual(s["anthropic-skills:docx"], "name-only")
+        added = mf.load(self.lay.manifest)["settings"]["skillOverridesAdded"]
+        self.assertNotIn("anthropic-skills:pdf", added, "不是本工具加的不記")
+        cur = self.settings(); cur["skillOverrides"]["anthropic-skills:xlsx"] = "on"  # 安裝後使用者改了一項
+        self.write_settings(cur)
+        self.install(mode="update")
+        self.assertEqual(self.settings()["skillOverrides"]["anthropic-skills:xlsx"], "on", "update 不把使用者改過的改回去")
+        commands.uninstall(self.lay)
+        left = self.settings()["skillOverrides"]
+        self.assertEqual(left, {"anthropic-skills:pdf": "on", "my-skill": "off", "anthropic-skills:xlsx": "on"},
+                         "只移除本工具加、值沒改過的")
+
+    def test_local_pref_off_removes_ours(self):
+        self.write_settings(USER_SETTINGS)
+        self.install()
+        local = web.load_local(self.lay); local["skillOverrides"] = False; web.save_local(self.lay, local)
+        log = self.install(mode="update")
+        self.assertNotIn("skillOverrides", self.settings())
+        self.assertTrue(any("skillOverrides=false" in x for x in log))
+        self.assertEqual(mf.load(self.lay.manifest)["settings"]["skillOverridesAdded"], {})
+
+    def test_migration_3_to_4(self):
+        m = mf.migrate({"schemaVersion": 3, "version": "0.37.0", "files": {}, "settings": {"hooksAdded": [], "createdKeys": []}})
+        self.assertEqual(m["schemaVersion"], 4)
+        self.assertEqual(m["settings"]["skillOverridesAdded"], {})
+        self.assertEqual(m["settings"]["createdKeys"], [])
+
+
+class SkillOverridesUnits(unittest.TestCase):
+    def test_add_and_remove(self):
+        s, added = settings_ops.add_skill_overrides({"a": 1}, {"x": "name-only"})
+        self.assertEqual(s, {"a": 1, "skillOverrides": {"x": "name-only"}}); self.assertEqual(added, {"x": "name-only"})
+        s2, rm = settings_ops.remove_skill_overrides(s, added)
+        self.assertEqual(s2, {"a": 1}); self.assertEqual(rm, ["x"])
+        self.assertEqual(settings_ops.add_skill_overrides({"skillOverrides": "壞掉"}, {"x": "off"}), ({"skillOverrides": "壞掉"}, {}), "型別不對不碰")
 
 
 if __name__ == "__main__":
