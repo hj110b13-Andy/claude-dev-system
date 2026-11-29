@@ -320,4 +320,5 @@
 
 - 現象：v0.32.4 exe 按自動更新 → `app/` 已更新為 v0.39.0 → 「套用新版到 Claude Code」時丟 `RuntimeError: manifest schemaVersion 4 比本安裝器支援的 3 新`。
 - 根因：`installer/gui.py` `_ask_update.job` 第 2 步 `gm.read_state` 在 exe 內用的是 exe 內建的舊 `manifest.py`（MANIFEST_SCHEMA=3），而 manifest 已被 0.38.0 升到 4；例外直接結束 job，第 3 步（換 exe）沒跑到，所以舊 exe 永遠換不掉自己。
-- 待修：第 2 步失敗（或 `app/` 的 MANIFEST_SCHEMA 比 exe 內建新）時改用系統 Python 跑 `app/installer/install.py update`，或先換 exe 再套用；至少讓第 3 步照跑。加測試、升版、發 Release。已部署的舊 exe 修不到，使用者需手動下載新版 exe 一次。
+- 已修（0.39.1，Release 附件已確認）：安裝程式碼與 exe 內建不同時改用系統 Python 跑 `app/installer/install.py update`；第 2 步失敗也繼續換 exe。已部署的舊 exe 修不到，需手動換一次（這台 dist/ 已換成 v0.39.1，舊檔備份為 `.v0.32.4.bak`）。
+- 待查：全套測試時 `test_hooks.AnswerCheck.test_same_rules_as_stop_guard` 偶發失敗一次（單跑與重跑皆過）。
