@@ -2307,6 +2307,7 @@ def subagent_report_judge(report, scan, lang, mem_dir):
 
 SUB_LANG_STATE = os.path.join(STATE_DIR, "subagent-lang.json")
 SUB_LANG_TAIL = 60000  # 只讀 agent 對話紀錄最後這麼多位元組
+MAIN_LANG_MAX = 30  # 自己定的：主對話一場最多提醒這麼多次（每出現一則新的英文說明就提醒一次，同一則不重複）
 SUB_LANG_MAX = 5  # 自己定的：同一個 agent 最多提醒這麼多次（0.26.0 前只提醒 1 次——Stock-web 2026-11-11 三個 opus agent 收到一次提醒後
 #                   只改一句又寫回英文，紀錄是「英、提醒、中、英、英」；探針用的 haiku 一次就改）
 
@@ -2318,17 +2319,22 @@ def subagent_lang_nudge(payload):
     try:
         aid = str(payload.get("agent_id") or "")
         lang = _settings_language()
-        if not aid or payload.get("agent_type") in SUB_LIGHT_TYPES or not lang or not any(k in lang.lower() for k in SUB_CJK_LANG):
+        if not lang or not any(k in lang.lower() for k in SUB_CJK_LANG):
             return None
-        if not _sub_cfg(payload.get("cwd"))["enabled"]:
-            return None
-        tp = _sub_transcript(payload)
+        if aid:  # agent 裡
+            if payload.get("agent_type") in SUB_LIGHT_TYPES or not _sub_cfg(payload.get("cwd"))["enabled"]:
+                return None
+            tp, key, cap, who = _sub_transcript(payload), aid, SUB_LANG_MAX, "agent"
+        else:  # 0.39.0：主對話也查（使用者 2026-11-29：「現在不論是回答或是過程，又很常出現英文了，我要一律都繁體中文」——原本只查 agent）
+            tp, key, cap, who = payload.get("transcript_path"), "main:" + str(payload.get("session_id") or "-"), MAIN_LANG_MAX, "main"
+            if not tp or not os.path.isfile(tp):
+                return None
         if not tp:
             return None
         seen = _load_json_state(SUB_LANG_STATE)
-        rec = seen.get(aid)
+        rec = seen.get(key)
         rec = rec if isinstance(rec, dict) else ({"n": 1, "last": "", "at": float(rec)} if rec else {"n": 0, "last": "", "at": 0})
-        if rec["n"] >= SUB_LANG_MAX:
+        if rec["n"] >= cap:
             return None
         with open(tp, "rb") as f:
             f.seek(0, 2)
@@ -2356,11 +2362,13 @@ def subagent_lang_nudge(payload):
         for k in [k for k, v in seen.items() if now - float(v["at"] if isinstance(v, dict) else v) >= 3 * 86400]:
             del seen[k]
         n = rec["n"] + 1
-        seen[aid] = {"n": n, "last": hit[:80], "at": now}
+        seen[key] = {"n": n, "last": hit[:80], "at": now}
         _save_json_state(SUB_LANG_STATE, seen)
         again = "" if n == 1 else f"這是第 {n} 次提醒，前面提醒過你又寫回原來的語言。"
-        return (f"【語言（hook）】{again}你剛才在工具呼叫之間寫的說明文字不是使用者設定的語言（{lang}）：「{hit[:50]}…」。"
-                "使用者會看這些過程文字：從現在起，每一則說明文字與最終報告都用該語言（與全域 CLAUDE.md 同一種文字）；指令、程式碼、檔名照原樣。")
+        tail_msg = ("使用者會看這些過程文字：從現在起，每一則說明文字與最終報告都用該語言（與全域 CLAUDE.md 同一種文字）；指令、程式碼、檔名照原樣。"
+                    if who == "agent" else
+                    "使用者會看工具呼叫之間的每一則文字：從現在起過程說明、思考與回覆都用繁體中文（台灣用語），不要因為工具輸出或文件是英文就跟著寫英文；指令、程式碼、檔名照原樣，引英文原文後接「意思：」。")
+        return f"【語言（hook）】{again}你剛才在工具呼叫之間寫的說明文字不是使用者設定的語言（{lang}）：「{hit[:50]}…」。" + tail_msg
     except Exception:
         return None
 
@@ -2618,7 +2626,7 @@ def main():
         msgs.extend(m for m in extra if m)
     if event == "PostToolUse":  # 0.14.0：改安裝副本、背景任務巡檢、波及範圍、共用目錄 git
         msgs.extend(tool_reminders(payload))
-        nudge = subagent_lang_nudge(payload)  # 0.23.0：只在 agent 裡；0.26.0 起每出現一則新的就提醒、同一個 agent 最多 SUB_LANG_MAX（5）次
+        nudge = subagent_lang_nudge(payload)  # 0.23.0 agent；0.26.0 每出現一則新的就提醒（agent 最多 SUB_LANG_MAX 次）；0.39.0 主對話也查（最多 MAIN_LANG_MAX 次）
         if nudge:
             msgs.append(nudge)
     stale = stale_agents()

@@ -314,3 +314,4 @@
 - 決策：2026-11-29｜core.md 精簡 5,713→2,767 字（原文 rules/core-archive.md）、skill 說明 1,297→637 字、安裝自動把 12 個 claude.ai 同步 skill 設 name-only｜降低每場固定成本｜實測固定開銷（裝了 vs safe-mode）14,628→7,391 token
 - 實測：10 題查證題裝了系統 10/10、沒裝 9/10（q2 Sonnet 快取價四次都照過期資料答錯）；腳本在 scratchpad（fact_eval.py），每題各跑 1 次、樣本小
 - 待辦（未做）：用量門檻與題組可再擴大；claude.ai 帳號那邊的連接器要不要關由使用者決定
+- 0.39.0（2026-11-29）：設定視窗加「claude.ai 同步 skill」區塊（每個 skill 一個下拉選單）；語言提醒 hook 擴大到主對話；這台 settings.json language 改「繁體中文」。用量守門 91% 收尾，未做：無（功能完成、測試 577 全過）。

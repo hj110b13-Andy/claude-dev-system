@@ -696,7 +696,91 @@ def read_state(lay: Layout, repo: Path = REPO, env=env_status, importer=video.de
         "hooks": {"usage_guard": bool(m and (m.get("settings") or {}).get("hooksAdded")),
                   "usage_guard_pref": bool(local.get("usageGuard", True)),
                   "source_guard_pref": bool(local.get("sourceGuard", True))},
+        "skills": read_skills(lay, repo),
     }
+
+
+# ---------- claude.ai 同步 skill（skillOverrides，0.39.0）----------
+# 使用者 2026-11-29：「可以把這些加在視窗上，直接讓使用者設定」。清單預設值的唯一來源是 config/skill-overrides.json（安裝器也讀它）。
+SKILL_MODES = ("on", "name-only", "off")
+SKILL_MODE_LABEL = {"on": "完整（名稱＋說明）", "name-only": "只列名稱", "off": "關閉（Claude 看不到）"}
+SYNCED_SKILL_LABELS = {  # 中文說明：出自各 skill 的 description（2026-11-29 這台 ~/.claude/skills/synced/ 的內容）
+    "chrome-browser": "Claude in Chrome 的操作說明（開分頁、截圖、避免卡住的對話框）",
+    "built-in-browser": "桌面版 Claude App 內建的瀏覽器窗格",
+    "computer-use": "透過桌面版 Claude App 截圖、點擊、打字操作電腦上的軟體",
+    "deep-research": "派多個 subagent 分頭查資料，寫成長篇研究報告",
+    "docs": "在 claude.ai 建立可分享、可留言的線上文件",
+    "docx": "產生與修改 Word 檔",
+    "google-workspace": "修改你 Google Drive 裡的 Docs、Sheets、Slides（要連 Google 帳號）",
+    "import-memory": "把其他 AI 助理匯出的記憶匯入 Claude",
+    "morning": "產生早晨簡報（要連行事曆、信箱或聊天工具）",
+    "pdf": "合併、分割、浮水印、填表、OCR 等 PDF 處理（只讀 PDF 不需要它）",
+    "pptx": "產生與修改 PowerPoint 簡報",
+    "skill-creator": "建立、修改、測試 skill",
+    "xlsx": "產生與修改 Excel 試算表",
+}
+SKILL_PREFIX = "anthropic-skills:"
+
+
+def skill_defaults(lay: Layout, repo: Path = REPO) -> dict:
+    """config/skill-overrides.json 的建議值（不看 local.json 開關）；先讀已安裝的副本，沒有再讀 repo。"""
+    for p in (lay.payload / "config" / "skill-overrides.json", repo / "config" / "skill-overrides.json"):
+        if p.exists():
+            try:
+                ov = (read_json(p) or {}).get("overrides") or {}
+            except Exception:  # noqa: BLE001
+                return {}
+            return {str(k): str(v) for k, v in ov.items()} if isinstance(ov, dict) else {}
+    return {}
+
+
+def read_skills(lay: Layout, repo: Path = REPO) -> dict:
+    """畫面要的 skill 清單：這台實際同步下來的（~/.claude/skills/synced/*/<名稱>/SKILL.md）＋建議清單裡的；值＝settings.json 目前的（沒設＝on）。"""
+    try:
+        s = read_json(lay.settings) if lay.settings.exists() else {}
+    except Exception:  # noqa: BLE001
+        s = {}
+    cur = s.get("skillOverrides") if isinstance(s, dict) and isinstance(s.get("skillOverrides"), dict) else {}
+    defaults = skill_defaults(lay, repo)
+    names = set(defaults)
+    for sk in glob.glob(str(lay.home / "skills" / "synced" / "*" / "*" / "SKILL.md")):
+        names.add(SKILL_PREFIX + Path(sk).parent.name)
+    try:
+        managed = web.load_local(lay).get("skillOverrides", True) is not False
+    except ValueError:
+        managed = True
+    items = {}
+    for n in sorted(names):
+        short = n[len(SKILL_PREFIX):] if n.startswith(SKILL_PREFIX) else n
+        v = str(cur.get(n, "on"))
+        items[n] = {"value": v if v in SKILL_MODES else "on", "default": defaults.get(n), "label": SYNCED_SKILL_LABELS.get(short, "")}
+    return {"managed": managed, "items": items}
+
+
+def write_skill_modes(lay: Layout, before: dict, modes: dict, managed: bool, log) -> bool:
+    """只寫使用者在視窗改過的項目（值跟讀進來時不同）。on：建議清單有它而且安裝器管理中→寫明 "on" 擋住安裝器補回，否則移除該項。"""
+    changed = {n: m for n, m in modes.items() if m in SKILL_MODES and m != (before.get(n) or {}).get("value", "on")}
+    if not changed:
+        return False
+    s = read_json(lay.settings) if lay.settings.exists() else {}
+    if not isinstance(s, dict):
+        log("❌ settings.json 不是 JSON 物件，不寫 skillOverrides")
+        return False
+    ov = s.get("skillOverrides") if isinstance(s.get("skillOverrides"), dict) else {}
+    for n, m in changed.items():
+        if m == "on" and not (managed and (before.get(n) or {}).get("default")):
+            ov.pop(n, None)
+        else:
+            ov[n] = m
+    if ov:
+        s["skillOverrides"] = ov
+    else:
+        s.pop("skillOverrides", None)
+    commands.backup(lay, [])
+    write_json(lay.settings, s)
+    log("claude.ai 同步 skill 寫入 settings.json skillOverrides：" + "、".join(f"{n.replace(SKILL_PREFIX, '')}→{SKILL_MODE_LABEL[m]}" for n, m in changed.items())
+        + "（已備份；重開 Claude Code 對話後生效）")
+    return True
 
 
 # ---------- 表單與差異 ----------
@@ -719,6 +803,8 @@ class Form:
     sub_brief: dict = field(default_factory=lambda: dict(DEFAULT_SUB_BRIEF))
     mem_gb: float = DEFAULT_MEM_GB                     # 重型工作記憶體門檻（GB）
     project_auto: dict = field(default_factory=lambda: dict(DEFAULT_PROJECT_AUTO))
+    skill_managed: bool = True                         # 安裝器依 config/skill-overrides.json 自動設定（local.json skillOverrides）
+    skill_modes: dict = field(default_factory=dict)    # "anthropic-skills:名稱" -> on／name-only／off
 
 
 def form_from_state(state: dict) -> Form:
@@ -740,6 +826,9 @@ def form_from_state(state: dict) -> Form:
     f.thresholds = dict(state["thresholds"])
     f.download_dir = state["video"]["download_dir"]
     f.chrome_default_enabled = state["chrome"]["default_enabled"]
+    sk = state.get("skills") or {"managed": True, "items": {}}
+    f.skill_managed = bool(sk.get("managed", True))
+    f.skill_modes = {n: it["value"] for n, it in (sk.get("items") or {}).items()}
     return f
 
 
@@ -784,6 +873,13 @@ def diff(state: dict, form: Form) -> list[Change]:
         ch.append(Change("guard", "啟用用量守門 hook" if form.usage_guard else "關閉用量守門與整支 hook（移除 settings.json 的 7 個 hook 條目：查證守門、專案自動化等也一起停；規則仍在）"))
     if form.source_guard != state["hooks"].get("source_guard_pref", True):
         ch.append(Change("source_guard", "啟用查證守門（回覆含年份／數字卻沒「來源」段就退回補一次）" if form.source_guard else "關閉查證守門（hook 仍掛著但不檢查）"))
+    sk = state.get("skills") or {"managed": True, "items": {}}
+    if form.skill_managed != sk.get("managed", True):
+        ch.append(Change("skill_managed", "claude.ai 同步 skill 改由安裝器依建議設定（12 個設成只列名稱）" if form.skill_managed
+                         else "claude.ai 同步 skill 不再由安裝器自動設定（移除安裝器加過、你沒改過的項目）"))
+    moved = [n for n, m in form.skill_modes.items() if m != (sk["items"].get(n) or {}).get("value", "on")]
+    if moved:
+        ch.append(Change("skills", "claude.ai 同步 skill：" + "、".join(f"{n.replace(SKILL_PREFIX, '')}→{SKILL_MODE_LABEL.get(form.skill_modes[n], form.skill_modes[n])}" for n in moved)))
     if form.web_enabled != state["web"]["enabled"]:
         ch.append(Change("web", "啟用聯網來源" if form.web_enabled else "關閉聯網來源（移除本工具註冊的 MCP 與 env）"))
     if form.web_enabled:
@@ -885,6 +981,15 @@ def apply_form(lay: Layout, python: str, state: dict, form: Form, log, repo: Pat
         local["sourceGuard"] = bool(form.source_guard)
         web.save_local(lay, local)
         log(f"查證守門 → {'開' if form.source_guard else '關'}（local.json sourceGuard；hook 每次回覆結束時讀它）")
+    sk_state = state.get("skills") or {"managed": True, "items": {}}
+    if form.skill_managed != sk_state.get("managed", True):
+        local = _local_strict(lay)
+        if form.skill_managed:
+            local.pop("skillOverrides", None)
+        else:
+            local["skillOverrides"] = False
+        web.save_local(lay, local)
+        log(f"claude.ai 同步 skill 自動設定 → {'開' if form.skill_managed else '關'}（local.json skillOverrides；下面的更新會照它補上或移除）")
     notes = {n: str(v).strip() for n, v in form.key_notes.items() if v is not None and n in state["keys"] and str(v).strip() != state["keys"][n].get("account", "")}
     if notes:
         local = _local_strict(lay)
@@ -924,7 +1029,10 @@ def apply_form(lay: Layout, python: str, state: dict, form: Form, log, repo: Pat
         code, lines = commands.apply(lay, python, repo=repo, force=force, mode=mode, with_web=form.web_enabled, with_video=form.video_enabled,
                                      runner=runner, pip=pip)
         run(code, lines)
-    # 3) 門檻、下載資料夾、Chrome
+    # 3) claude.ai 同步 skill（要在 install／update 之後：安裝器先依建議補，再寫使用者在視窗改過的值）
+    if any(c.kind == "skills" for c in changes):
+        write_skill_modes(lay, sk_state.get("items") or {}, form.skill_modes, form.skill_managed, log)
+    # 4) 門檻、下載資料夾、Chrome
     if any(c.kind == "thresholds" for c in changes):
         write_thresholds(lay, float(form.thresholds["fiveHour"]), float(form.thresholds["sevenDay"]))
         log(f"用量門檻寫入 {form.thresholds['fiveHour']}／{form.thresholds['sevenDay']}")
@@ -952,7 +1060,7 @@ def apply_form(lay: Layout, python: str, state: dict, form: Form, log, repo: Pat
 
 
 # 這些變更種類（Change.kind）會寫 local.json；壞檔時整批不套用（見 apply_form 的預檢）
-LOCAL_WRITE_KINDS = ("guard", "source_guard", "keys", "env", "download_dir", "web")
+LOCAL_WRITE_KINDS = ("guard", "source_guard", "keys", "env", "download_dir", "web", "skill_managed")
 
 
 def _local(lay: Layout) -> dict:
@@ -1236,6 +1344,7 @@ def export_profile(state: dict, form: Form, include_keys: bool = False, current_
          "source_guard": form.source_guard, "task_check": dict(form.task_check), "project_auto": dict(form.project_auto),
          "sub_brief": dict(form.sub_brief),
          "mem_gb": float(form.mem_gb),
+         "skill_managed": form.skill_managed, "skill_modes": dict(form.skill_modes),
          "key_notes": {n: (form.key_notes.get(n) if form.key_notes.get(n) is not None else k.get("account", "")) for n, k in state["keys"].items()
                        if (form.key_notes.get(n) if form.key_notes.get(n) is not None else k.get("account", ""))}}
     if include_keys:
@@ -1258,16 +1367,21 @@ def import_profile(form: Form, data: dict) -> Form:
     if not isinstance(data, dict) or data.get("claude-dev-system-profile") != 1:
         raise ValueError("不是本工具的設定檔（缺 claude-dev-system-profile: 1）")
     f = copy.deepcopy(form)
-    for k in ("web_enabled", "video_enabled", "usage_guard", "source_guard"):
+    for k in ("web_enabled", "video_enabled", "usage_guard", "source_guard", "skill_managed"):
         if k in data and not isinstance(data[k], bool):
             raise ValueError(f"設定檔的 {k} 必須是 true／false")
+    sm = data.get("skill_modes")
+    if sm is not None:
+        if not isinstance(sm, dict) or any(not isinstance(k, str) or v not in SKILL_MODES for k, v in sm.items()):
+            raise _bad_profile("skill_modes", f"是物件、值只能是 {'／'.join(SKILL_MODES)}", sm)
+        f.skill_modes = {**f.skill_modes, **sm}
     if "download_dir" in data and not isinstance(data["download_dir"], str):
         raise ValueError("設定檔的 download_dir 必須是字串")
     if "chrome_default_enabled" in data and data["chrome_default_enabled"] is not None and not isinstance(data["chrome_default_enabled"], bool):
         raise _bad_profile("chrome_default_enabled", " true／false 或 null", data["chrome_default_enabled"])
     if "mem_gb" in data:
         f.mem_gb = valid_mem_gb(data["mem_gb"])
-    for k in ("web_enabled", "video_enabled", "download_dir", "chrome_default_enabled", "usage_guard", "source_guard"):
+    for k in ("web_enabled", "video_enabled", "download_dir", "chrome_default_enabled", "usage_guard", "source_guard", "skill_managed"):
         if k in data:
             setattr(f, k, data[k])
     th = data.get("thresholds")

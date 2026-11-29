@@ -323,7 +323,7 @@ class App:
         ttk.Checkbutton(core, text=f"hook 總開關（用量守門、查證守門、專案自動化、壓縮後重新開工、agent 守門都靠它；關掉＝7 個事件全部不註冊。用量提醒到門檻才出現；目前 settings.json：{'已註冊' if s['hooks']['usage_guard'] else '未註冊'}）",
                         variable=self.guard_var, command=self.update_diff).pack(anchor="w")
         self.sguard_var = tk.BooleanVar(value=f.source_guard)
-        ttk.Checkbutton(core, text="查證守門 hook（回覆結束時機械檢查：問答題的回覆含年份／數字卻沒「來源」段，就退回補來源一次；程式工作與純概念不擋）",
+        ttk.Checkbutton(core, text="查證守門 hook（回覆結束時檢查：問答題的回覆含年份／數字卻沒附來源，就在你下一則訊息時提醒 Claude；不會在原回答下面補一段；程式工作與純概念不檢查）",
                         variable=self.sguard_var, command=self.update_diff).pack(anchor="w")
         thf = self._flow(core, 4)  # 0.22.0：這三列在視窗寬 980 時說明文字被右邊切掉，改用自動換行容器
         th = ttk.Frame(thf); self._flow_add(thf, th)
@@ -395,6 +395,31 @@ class App:
         self.usage_var = tk.StringVar(value=s.get("usage", {}).get("text", ""))
         self.notes.append(ttk.Label(uf, textvariable=self.usage_var, wraplength=800, justify="left")); self.notes[-1].pack(side="left")
         ttk.Button(uf, text="重新讀取用量", command=self.do_usage).pack(side="left", padx=8)
+
+        # claude.ai 同步 skill（0.39.0）
+        sk = s.get("skills") or {"managed": True, "items": {}}
+        skf = self._section("claude.ai 同步 skill——每場對話都會列出名稱與說明，設成「只列名稱」可省固定成本、功能照樣能點名使用")
+        self.skm_var = tk.BooleanVar(value=f.skill_managed)
+        ttk.Checkbutton(skf, text="由安裝器依建議自動設定（新電腦與每次更新都套用；你在下面改過的不會被改回）",
+                        variable=self.skm_var, command=self.update_diff).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 6))
+        self.sk_vars = {}
+        labels = [gm.SKILL_MODE_LABEL[m] for m in gm.SKILL_MODES]
+        for i, (n, it) in enumerate(sk["items"].items(), start=1):
+            short = n.replace(gm.SKILL_PREFIX, "")
+            v = tk.StringVar(value=gm.SKILL_MODE_LABEL.get(f.skill_modes.get(n, it["value"]), labels[0]))
+            self.sk_vars[n] = v
+            ttk.Label(skf, text=short).grid(row=i, column=0, sticky="w", padx=(0, 12))
+            cb = ttk.Combobox(skf, values=labels, textvariable=v, state="readonly", width=18)
+            self._no_wheel_change(cb).grid(row=i, column=1, sticky="w", padx=(0, 8))
+            cb.bind("<<ComboboxSelected>>", lambda e: self.update_diff())
+            hint = it["label"] + (f"（建議：{gm.SKILL_MODE_LABEL[it['default']]}）" if it.get("default") else "（建議：完整）")
+            ttk.Label(skf, text=hint, foreground="#555", wraplength=1000, justify="left").grid(row=i, column=2, sticky="w")
+        if not sk["items"]:
+            ttk.Label(skf, text="這台沒有從 claude.ai 同步下來的 skill（沒有用 claude.ai 帳號登入 Claude Code，或帳號沒啟用任何 skill）", foreground="#555").grid(row=1, column=0, columnspan=3, sticky="w")
+        self.notes.append(ttk.Label(skf, text="完整＝Claude 看得到名稱與說明，會自己判斷何時用；只列名稱＝只看得到名稱，你點名（例如「用 docx skill」）照樣能用，但比較不會主動想到；"
+                                              "關閉＝Claude 完全看不到。設定寫在 ~/.claude/settings.json 的 skillOverrides（會先備份），重開 Claude Code 對話後生效。",
+                                    foreground="#555", wraplength=900, justify="left"))
+        self.notes[-1].grid(row=len(sk["items"]) + 2, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
         # 聯網
         srv = s["web"]["servers"]
@@ -543,6 +568,9 @@ class App:
         f.video_enabled = self.video_var.get()
         f.usage_guard = self.guard_var.get()
         f.source_guard = self.sguard_var.get()
+        f.skill_managed = self.skm_var.get()
+        label2mode = {v: k for k, v in gm.SKILL_MODE_LABEL.items()}
+        f.skill_modes = {n: label2mode.get(v.get(), "on") for n, v in self.sk_vars.items()}
         f.download_dir = self.dl_var.get().strip()
         for n, v in self.key_vars.items():
             if v.get().strip() != self.key_orig.get(n, ""):
@@ -1037,6 +1065,10 @@ class App:
         self.video_var.set(f.video_enabled)
         self.guard_var.set(f.usage_guard)
         self.sguard_var.set(f.source_guard)
+        self.skm_var.set(f.skill_managed)
+        for n, v in self.sk_vars.items():
+            if n in f.skill_modes:
+                v.set(gm.SKILL_MODE_LABEL.get(f.skill_modes[n], v.get()))
         self.tc_var.set(bool(f.task_check.get("enabled")))
         self.tc_min_var.set(str(int(f.task_check.get("minutes", gm.DEFAULT_TASK_CHECK["minutes"]))))
         for k, v in self.sb_vars.items():

@@ -2,6 +2,15 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.39.0（2026-11-29）
+
+使用者：「可以把這些加在視窗上，直接讓使用者設定。然後現在不論是回答或是過程，又很常出現英文了，我要一律都繁體中文。」
+
+- **設定視窗新增「claude.ai 同步 skill」區塊**：列出這台實際同步下來的 skill（~/.claude/skills/synced/）與建議清單，每個一個下拉選單（完整／只列名稱／關閉），附中文說明與建議值；「由安裝器依建議自動設定」勾選框（local.json skillOverrides）。只寫使用者在視窗改過的項目；建議清單裡的改成「完整」會寫明 "on"，避免下次更新被補回。匯出／匯入設定檔帶 `skill_managed`、`skill_modes`（值不合法整份不匯入）。實際建出視窗截圖核對版面（13 個下拉、將變更＝無）。
+- 視窗「查證守門」勾選框說明更正：0.34.0 起不退回補段，改成下一則訊息時提醒。
+- **語言**：語言提醒 hook（PostToolUse）原本只查 agent，主對話寫英文沒有任何機制發現；改成主對話也查——工具呼叫之間的說明文字中文比例低於 0.3 就注入【語言（hook）】（同一則不重複、一場最多 30 次，自己定的）。core.md 語言條加「工具呼叫之間的過程說明」「工具輸出或文件是英文也不跟著寫英文」。這台 settings.json 的 `language` 從 `chinese` 改為 `繁體中文`（`install.py web --language 繁體中文`）。
+- 測試：`test_hooks.SubagentLangNudge.test_main_session_english_mid_text_nudged`、`test_gui_model` 的 `test_synced_skills_section`。
+
 ## 0.38.0（2026-11-29）
 
 使用者：「好，照 name-only 改」「其他電腦也要照這樣設定，幫我寫進安裝流程」。

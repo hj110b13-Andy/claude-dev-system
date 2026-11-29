@@ -12,7 +12,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "installer"))
 
-from cds import gui_model as gm, manifest as mf, web  # noqa: E402
+from cds import commands, gui_model as gm, manifest as mf, web  # noqa: E402
 from cds.paths import Layout  # noqa: E402
 from test_installer import fake_importer, fake_mcp_runner, fake_pip  # noqa: E402
 
@@ -170,6 +170,48 @@ class ReadAndDiff(Base):
         self.assertIn("sourceGuard", json.dumps(gm.export_profile(self.state(), gm.form_from_state(self.state()))).replace("source_guard", "sourceGuard"))
         st = json.loads(self.lay.settings.read_text(encoding="utf-8"))
         self.assertIn("Stop", st["hooks"], "Stop hook 要註冊（開關只在 local.json）")
+
+    def test_synced_skills_section(self):
+        # 0.39.0：視窗可設定 claude.ai 同步 skill（使用者 2026-11-29：「可以把這些加在視窗上，直接讓使用者設定」）
+        d = self.lay.home / "skills" / "synced" / "acct" / "chrome-browser"
+        d.mkdir(parents=True); (d / "SKILL.md").write_text("---" + chr(10) + "name: chrome-browser" + chr(10) + "---" + chr(10), encoding="utf-8")
+        s = self.state()
+        self.apply(gm.form_from_state(s), s)  # 安裝：安裝器依建議補上 12 個 name-only
+        s = self.state()
+        items = s["skills"]["items"]
+        self.assertTrue(s["skills"]["managed"])
+        self.assertEqual(items["anthropic-skills:docx"]["value"], "name-only")
+        self.assertEqual(items["anthropic-skills:chrome-browser"]["value"], "on", "實際同步下來、不在建議清單的也列出")
+        self.assertIn("Word", items["anthropic-skills:docx"]["label"])
+        f = gm.form_from_state(s)
+        f.skill_modes["anthropic-skills:xlsx"] = "on"
+        f.skill_modes["anthropic-skills:chrome-browser"] = "off"
+        self.assertTrue(any(c.kind == "skills" and "xlsx→完整" in c.text for c in gm.diff(s, f)))
+        self.assertEqual(self.apply(f, s), 0, chr(10).join(self.logs))
+        ov = json.loads(self.lay.settings.read_text(encoding="utf-8"))["skillOverrides"]
+        self.assertEqual(ov["anthropic-skills:xlsx"], "on", "建議清單裡的改成完整要寫明 on，免得下次更新被補回 name-only")
+        self.assertEqual(ov["anthropic-skills:chrome-browser"], "off")
+        self.assertEqual(ov["anthropic-skills:docx"], "name-only", "沒動的不改")
+        code, _ = commands.apply(self.lay, PY, repo=REPO, mode="update", runner=self.runner, pip=self.pip)
+        self.assertEqual(code, 0)
+        ov = json.loads(self.lay.settings.read_text(encoding="utf-8"))["skillOverrides"]
+        self.assertEqual(ov["anthropic-skills:xlsx"], "on", "更新後不被改回")
+        # 關掉自動設定：安裝器加過、沒改過的移除；使用者改過的保留
+        s = self.state(); f = gm.form_from_state(s); f.skill_managed = False
+        self.assertTrue(any(c.kind == "skill_managed" for c in gm.diff(s, f)))
+        self.assertEqual(self.apply(f, s), 0, chr(10).join(self.logs))
+        ov = json.loads(self.lay.settings.read_text(encoding="utf-8")).get("skillOverrides", {})
+        self.assertNotIn("anthropic-skills:docx", ov)
+        self.assertEqual(ov.get("anthropic-skills:xlsx"), "on")
+        self.assertEqual(ov.get("anthropic-skills:chrome-browser"), "off")
+        self.assertFalse(self.state()["skills"]["managed"])
+        # 匯出匯入帶著走；不合法的值整份不匯入
+        prof = gm.export_profile(self.state(), gm.form_from_state(self.state()))
+        self.assertIn("skill_modes", prof)
+        g = gm.import_profile(gm.form_from_state(self.state()), {"claude-dev-system-profile": 1, "skill_modes": {"anthropic-skills:pdf": "off"}, "skill_managed": True})
+        self.assertEqual(g.skill_modes["anthropic-skills:pdf"], "off"); self.assertTrue(g.skill_managed)
+        with self.assertRaises(ValueError):
+            gm.import_profile(gm.form_from_state(self.state()), {"claude-dev-system-profile": 1, "skill_modes": {"x": "半開"}})
 
     def test_system_importer_batches_into_one_process(self):
         calls = []

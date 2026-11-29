@@ -747,6 +747,26 @@ class SubagentLangNudge(unittest.TestCase):
         (self.tmp / "home" / "settings.json").write_text(json.dumps({"language": "english"}), encoding="utf-8")
         self.assertIsNone(self.call("e3"))
 
+    def test_main_session_english_mid_text_nudged(self):
+        # 0.39.0：主對話也查（使用者 2026-11-29：「現在不論是回答或是過程，又很常出現英文了，我要一律都繁體中文」）
+        (self.tmp / "home" / "settings.json").write_text(json.dumps({"language": "繁體中文"}), encoding="utf-8")
+        main = self.tmp / "projects" / "slug" / "sess.jsonl"
+        def write(texts):
+            rows = [{"type": "user", "message": {"role": "user", "content": "做事"}}] + [
+                {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": x}, {"type": "tool_use", "name": "Bash", "input": {}}]}}
+                for x in texts]
+            main.write_text(chr(10).join(json.dumps(r, ensure_ascii=False) for r in rows) + chr(10), encoding="utf-8")
+        write(["我先量一下現在的固定成本。", "Measured: the with condition writes about 14,600 more tokens to cache than without."])
+        msg = self.call("")
+        self.assertIn("【語言（hook）】", msg)
+        self.assertIn("繁體中文", msg)
+        self.assertIn("過程說明", msg, "主對話用主對話的說法")
+        self.assertIsNone(self.call(""), "同一則不重複提醒")
+        write(["量好了，固定成本少了三成。", "Release v0.37.0 has been tagged; GitHub is building the exe."])
+        self.assertIn("第 2 次提醒", self.call(""))
+        write(["全部改好了，測試都通過。引英文原文：「Mostly warn-only」意思：大多只警告不擋。"])
+        self.assertIsNone(self.call(""), "中文為主、夾英文引文不算")
+
 
 class SubagentReportGuard(unittest.TestCase):
     """0.22.0：agent 交報告（PreToolUse SubagentHandback）時核對，不合格退回一次。"""
