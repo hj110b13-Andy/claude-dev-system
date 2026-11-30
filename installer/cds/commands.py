@@ -12,7 +12,7 @@ from . import HOOK_MARK, SKILL_MARKER_FILE
 from . import claudemd, manifest as mf, payload, settings_ops, video, web
 from .checks import claude_code_status, parse_ver, settings_error
 from .fsio import LockBusy, acquire_lock, atomic_write_bytes, read_json, release_lock, sha256_bytes, sha256_file, write_json
-from .paths import REPO, Layout, repo_version
+from .paths import REPO, Layout, installer_fingerprint, repo_version
 
 OK, BAD, WARN = "✅", "❌", "⚠️"
 
@@ -388,7 +388,8 @@ def apply(lay: Layout, python: str, repo: Path = REPO, force: bool = False, mode
     new = mf.empty()
     new.update({"version": version, "repo": str(repo), "python": python,
                 "installedAt": old.get("installedAt") or now, "updatedAt": now,
-                "userEditable": list(payload.USER_EDITABLE)})
+                "userEditable": list(payload.USER_EDITABLE),
+                "installerCode": installer_fingerprint(REPO)})  # 正在執行的這份安裝程式碼（exe 模式是內建快照）
     new["backups"] = _prune_backups(list(old.get("backups", [])) + [backup(lay, log, pre_install=mode == "install")], log, new["installedAt"])
     _sync_files(lay, repo, version, old, new, force, log)
     _sync_settings(lay, python, old, new, log)
@@ -704,6 +705,27 @@ def _python_row(py) -> tuple:
         BAD, f"hook 用的 Python 不存在：{py}（用現在的 Python 重跑 `install.py update`，或加 `--python 路徑`）")
 
 
+def stale_apply(m: dict | None) -> str | None:
+    """上次套用是不是「較舊的安裝程式碼套用了較新的檔案」：回說明（要重跑 update），不是就回 None。
+    2026-11-30 實例：0.38 以前的 exe 一鍵更新到 0.39.2，新檔案複製了，卻用 exe 內建的舊碼套用 → 沒寫 skillOverrides，
+    manifest 停在 schema 3，verify 照樣全過（使用者：「看起來沒有照建議設定，這有在預期內嗎?」）。
+    判斷：manifest 記的 installerCode（套用時執行的碼）與來源 repo（manifest.repo）的安裝程式碼不同，而且來源版本＝已安裝版本。
+    來源版本不同（例如 git pull 了還沒 update）不算，那種 verify 另有「repo 版本不同」提示；來源不在或讀不到也不算。"""
+    if not m or not m.get("version") or not m.get("repo"):
+        return None
+    src = Path(m["repo"])
+    try:
+        if repo_version(src) != m["version"]:
+            return None
+    except OSError:
+        return None
+    cur = installer_fingerprint(src)
+    if cur is None or m.get("installerCode") == cur:
+        return None
+    return (f"上次套用 v{m['version']} 用的是較舊的安裝程式（例如舊版設定視窗的一鍵更新），新版的設定步驟可能沒做到；"
+            f"重跑 update 會用 {src} 的新版安裝程式補上")
+
+
 def verify(lay: Layout, repo: Path | None = REPO, check_claude: bool = True, importer=video.default_importer,
            ffmpeg=video.ffmpeg_path) -> tuple:
     rows: list = []
@@ -714,6 +736,9 @@ def verify(lay: Layout, repo: Path | None = REPO, check_claude: bool = True, imp
         left = "、".join((m.get("web") or {}).get("mcpAdded") or []) or "（無）"
         return 1, [f"{BAD} {INCOMPLETE_MSG}；還沒移掉的 MCP：{left}"]
     rows.append((OK, f"安裝紀錄 v{m['version']}（schema {m['schemaVersion']}）"))
+    stale = stale_apply(m)
+    if stale:
+        rows.append((BAD, stale))
     vf = lay.payload / "config" / "VERSION"
     inst_ver = vf.read_text(encoding="utf-8").strip() if vf.exists() else None
     rows.append((OK if inst_ver == m["version"] else BAD, f"已安裝檔案版本 {inst_ver}，紀錄 {m['version']}"))

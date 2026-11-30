@@ -76,3 +76,21 @@ class Layout:
 
 def repo_version(repo: Path = REPO) -> str:
     return (repo / "config" / "VERSION").read_text(encoding="utf-8").strip()
+
+
+def installer_fingerprint(root: Path) -> str | None:
+    """<root>/installer/**/*.py 的內容指紋（換行統一成 LF 再算，git 的 CRLF 與 zip 的 LF 算出同一個）；讀不到回 None。
+    唯一來源：appdir.code_changed_since（exe 內建碼與 app/ 比）與 commands.stale_apply（套用的程式碼與來源比）都用它。"""
+    import hashlib
+    try:
+        base = Path(root) / "installer"
+        files = sorted(p for p in base.rglob("*.py") if "__pycache__" not in p.parts)
+        if not files:
+            return None
+        h = hashlib.sha256()
+        for p in files:
+            h.update(p.relative_to(base).as_posix().encode("utf-8") + b"\0")
+            h.update(p.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+        return h.hexdigest()
+    except OSError:
+        return None

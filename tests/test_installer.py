@@ -142,6 +142,58 @@ class FullCycle(Base):
         self.assertEqual(self.settings(), want)
 
 
+class StaleApply(Base):
+    """0.39.3：舊安裝程式碼套用了新版檔案（舊 exe 一鍵更新）要被 verify 抓到，update 後消失。
+    觸發：使用者 2026-11-30「看起來沒有照建議設定，這有在預期內嗎?」——0.38 前的 exe 更新到 0.39.2，沒寫 skillOverrides，verify 仍全過。"""
+
+    def raw_manifest(self):
+        return json.loads(self.lay.manifest.read_text(encoding="utf-8"))
+
+    def test_old_installer_apply_is_flagged_and_update_fixes(self):
+        from cds.paths import installer_fingerprint
+        self.install()
+        m = self.raw_manifest()
+        self.assertEqual(m["installerCode"], installer_fingerprint(REPO))
+        self.assertIsNone(commands.stale_apply(mf.load(self.lay.manifest)))
+        code, out = self.verify()
+        self.assertEqual(code, 0, "\n".join(out))
+        # 模擬舊安裝器寫的 manifest：不認得 installerCode（寫檔時不會留）
+        m.pop("installerCode")
+        self.lay.manifest.write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
+        self.assertIsNotNone(commands.stale_apply(mf.load(self.lay.manifest)))
+        code, out = self.verify()
+        self.assertEqual(code, 1)
+        self.assertTrue(any(x.startswith("❌") and "較舊的安裝程式" in x for x in out), "\n".join(out))
+        self.install(mode="update")
+        code, out = self.verify()
+        self.assertEqual(code, 0, "\n".join(out))
+
+    def test_only_same_version_source_counts(self):
+        src = self.tmp / "src"
+        (src / "config").mkdir(parents=True)
+        (src / "installer").mkdir()
+        (src / "config" / "VERSION").write_text("9.9.9\n", encoding="utf-8")
+        (src / "installer" / "a.py").write_text("x = 1\n", encoding="utf-8")
+        m = {"version": "9.9.8", "repo": str(src), "installerCode": None}
+        self.assertIsNone(commands.stale_apply(m), "來源版本不同（git pull 了還沒 update）不算")
+        m["version"] = "9.9.9"
+        self.assertIsNotNone(commands.stale_apply(m))
+        self.assertIsNone(commands.stale_apply({**m, "repo": str(self.tmp / "gone")}), "來源不在不算")
+        self.assertIsNone(commands.stale_apply(None))
+
+    def test_fingerprint_ignores_line_endings_and_pycache(self):
+        from cds.paths import installer_fingerprint
+        a, b = self.tmp / "a", self.tmp / "b"
+        for root, nl in ((a, b"\n"), (b, b"\r\n")):
+            (root / "installer" / "cds" / "__pycache__").mkdir(parents=True)
+            (root / "installer" / "cds" / "x.py").write_bytes(b"a = 1" + nl + b"b = 2" + nl)
+        (b / "installer" / "cds" / "__pycache__" / "junk.py").write_bytes(b"ignored")
+        self.assertEqual(installer_fingerprint(a), installer_fingerprint(b), "git 的 CRLF 與 zip 的 LF 要算同一份")
+        (b / "installer" / "cds" / "x.py").write_bytes(b"a = 2\n")
+        self.assertNotEqual(installer_fingerprint(a), installer_fingerprint(b))
+        self.assertIsNone(installer_fingerprint(self.tmp / "none"))
+
+
 class PayloadLineEndings(Base):
     def test_entries_are_lf_only_and_crlf_checkout_installs_identically(self):
         from cds import payload as pl

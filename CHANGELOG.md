@@ -2,6 +2,17 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.39.3（2026-11-30）
+
+使用者：「看起來沒有照建議設定，這有在預期內嗎?」（設定視窗 claude.ai 同步 skill 全顯示「完整」）→「好，加那個檢查並發新版」
+
+- **根因**：0.38 以前的設定視窗 exe 一鍵更新到 0.39.2 時，新檔案複製進去了，套用卻用 exe 內建的舊安裝程式碼（0.39.1 的 `update_argv` 保護在舊 exe 裡還不存在）→ 沒寫 `skillOverrides`、manifest 停在 schema 3，`verify` 讀檔時在記憶體遷移成 4，照樣全過。這台已用新版 `install.py update` 補上（12 項 name-only、schema 4）。
+- **偵測（整類）**：apply 時在 manifest 記 `installerCode`＝執行套用的安裝程式碼指紋（`paths.installer_fingerprint`，`installer/**/*.py` 內容、換行統一 LF、略過 `__pycache__`）。`commands.stale_apply`：來源 repo 版本＝已安裝版本、但指紋不同或缺 → `verify` 列 ❌「上次套用用的是較舊的安裝程式」；重跑 `update` 就消失。比只看 schema 通用：之後沒升 schema 的新套用步驟一樣抓得到。來源版本不同（git pull 了還沒 update）不算。
+- **設定視窗開窗自動修復**：偵測到上面情況就先用新程式重新套用一次（`_apply_update_now`，與一鍵更新第 2 步共用），再照常檢查更新。舊 exe 更新後換成新 exe、重開視窗時就會自己補好。
+- `appdir.code_changed_since` 改用同一個指紋（原本比檔案大小，CRLF／LF 會不同、同大小改動會漏）。
+- 不升 `MANIFEST_SCHEMA`：`installerCode` 是純新增鍵，缺了由 `_fill_defaults` 補；升 schema 會讓 0.39.1／0.39.2 的 exe 讀 manifest 時 RuntimeError。
+- 測試：`test_installer.StaleApply`（3 項）；`test_v028.VerifyGate` 記憶體閘門改用替身（原本讀真機記憶體，可用不足 3 GB 的電腦上 3 項失敗；這次本機 2.85 GB 跑全套時發現），另加 `test_low_memory_skips`。
+
 ## 0.39.2（2026-11-29）
 
 使用者：「查一下為什麼時間變長了，還有看看用量與速度能不能在更優化」「有沒有辦法沒代價就優化?」

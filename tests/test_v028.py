@@ -52,6 +52,20 @@ class VerifyGate(unittest.TestCase):
         (self.tmp / ".claude").mkdir()
         self.tr = self.tmp / "t.jsonl"
         self.calls = []
+        # 記憶體閘門固定成「夠」：原本讀真機記憶體，可用不足 3 GB 的電腦上 3 項失敗（2026-11-30 本機 2.85 GB，CI 記憶體夠所以沒爆）
+        from unittest import mock
+        self.mem = (True, None, None)
+        real = ug._tool_mod
+        p = mock.patch.object(ug, "_tool_mod", lambda name: type("R", (), {"enough": staticmethod(lambda: self.mem)}) if name == "resgate" else real(name))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_low_memory_skips(self):
+        self.cfg({"command": "x"})
+        write_transcript(self.tr, [user("修"), tool_use("Edit", "a.py"), say("好")])
+        self.mem = (False, 1.0, 3.0)
+        self.assertIsNone(ug.verify_guard(self.payload(), runner=self.runner(1)))
+        self.assertEqual(self.calls, [], "記憶體不足就不跑驗證指令")
 
     def cfg(self, obj):
         (self.tmp / ".claude" / "dispatch-config.json").write_text(json.dumps({"verifyGate": obj}), encoding="utf-8")

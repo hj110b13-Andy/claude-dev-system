@@ -24,6 +24,10 @@ def empty() -> dict:
         "web": {"enabled": False, "mcpAdded": [], "envCreatedKeys": [], "skipped": []},  # 聯網來源（選用）
         "video": {"enabled": False, "packages": [], "python": None},  # 影片來源（選用；0.5.0）
         "backups": [],
+        # 0.39.3：執行 apply 的安裝程式碼指紋（paths.installer_fingerprint）。舊安裝器不認得這個鍵、寫 manifest 時不會留它，
+        # 所以「缺或與來源不同」＝這次是別的（較舊的）程式套用的，見 commands.stale_apply。純新增鍵、缺了由 _fill_defaults 補 None，
+        # 刻意不升 MANIFEST_SCHEMA：升了 0.39.1／0.39.2 的 exe 讀 manifest 會 RuntimeError（migrate 拒絕較新的 schema）。
+        "installerCode": None,
     }
 
 

@@ -22,7 +22,7 @@ import zipfile
 from pathlib import Path
 
 from .checks import parse_ver
-from .paths import REPO, Layout, repo_version
+from .paths import REPO, Layout, installer_fingerprint, repo_version
 
 OWNER_REPO = "hj110b13-Andy/claude-dev-system"
 BRANCH = "main"
@@ -174,12 +174,8 @@ def download_update(lay: Layout, log=print, http=_http_get) -> Path:
 
 def code_changed_since(bundled: Path, repo: Path) -> bool:
     """app/ 的安裝器程式碼與 exe 內建的不同 → 提示換新 exe（規則／工具不用）。"""
-    try:
-        a = sorted(p.relative_to(repo / "installer").as_posix() + ":" + str(p.stat().st_size) for p in (repo / "installer").rglob("*.py"))
-        b = sorted(p.relative_to(bundled / "installer").as_posix() + ":" + str(p.stat().st_size) for p in (bundled / "installer").rglob("*.py"))
-        return a != b
-    except Exception:  # noqa: BLE001
-        return False
+    a, b = installer_fingerprint(repo), installer_fingerprint(bundled)
+    return a is not None and b is not None and a != b  # 讀不到就當沒變（同原本的例外處理）
 
 
 def update_argv(bundled: Path, repo: Path, python: str | None) -> list | None:

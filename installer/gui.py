@@ -64,6 +64,7 @@ class App:
     def __init__(self, root: tk.Tk, lay: Layout):
         self.root, self.lay = root, lay
         self.repo = appdir.effective_repo(lay)  # exe 模式：app/ 比內建新就用 app/
+        self._stale_checked = False  # 開窗只檢查一次「上次是否舊安裝程式套用」（_auto_check_update）
         self.q: queue.Queue = queue.Queue()
         self.busy = False
         self.state: dict = {}
@@ -851,11 +852,40 @@ class App:
             self._log(f"金鑰 {n}{'（帳號：' + acct + '）' if acct else '（帳號備註未填）'} 測試：{'✅' if ok else '❌'} {msg}")
         self._run_bg(job, refresh_after=False, what="測試金鑰")
 
+    def _apply_update_now(self, title: str) -> int:
+        """把 self.repo 的版本套用到 Claude Code（在背景執行緒跑）；一鍵更新第 2 步與開窗自動修復共用。回 exit code，例外回 1。
+        exe 內建的安裝程式碼與 app/ 不同 → 交給 app/ 的新版 install.py update（appdir.update_argv）。"""
+        self._log(f"=== {title} ===")
+        try:
+            argv = appdir.update_argv(REPO, self.repo, PY) if FROZEN else None
+            if argv:  # exe 內建的安裝程式碼比 app/ 舊 → 用新版安裝器套用
+                self._log("（視窗程式內建的安裝程式較舊，改用剛下載的新版安裝器套用）")
+                code = appdir.run_update(argv, self._log)
+            else:
+                state = gm.read_state(self.lay, repo=self.repo, python=PY if FROZEN else None, importer=gm.system_importer(PY) if FROZEN else gm.video.default_importer)
+                code = gm.apply_form(self.lay, PY, state, gm.form_from_state(state), self._log, repo=self.repo)
+            self._log(f"=== 套用{'完成' if code == 0 else '完成但有項目失敗（見 ❌）'}；重開 Claude Code 對話後生效 ===")
+            return code
+        except Exception as e:  # noqa: BLE001
+            self._log(f"❌ 套用失敗：{type(e).__name__}: {e}；繼續檢查視窗程式（換成新版 exe 後再按「套用」）")
+            return 1
+
     def _auto_check_update(self, tries: int = 0):
         if self.busy:
             if tries < 20:  # 狀態還在背景讀：每秒再看一次，最多 20 秒
                 self.root.after(1000, lambda: self._auto_check_update(tries + 1))
             return
+        if not self._stale_checked:  # 0.39.3：上次是舊安裝程式套用的（舊 exe 一鍵更新）→ 先用新程式重新套用一次，再檢查更新
+            self._stale_checked = True
+            try:
+                stale = commands.stale_apply(commands.mf.load(self.lay.manifest))
+            except Exception:  # noqa: BLE001  manifest 讀不到／schema 太新：交給一般流程與 verify 處理
+                stale = None
+            if stale and (not FROZEN or _ensure_python()):
+                self._log(f"⚠️ {stale}；自動重新套用…")
+                if self._run_bg(lambda: self._apply_update_now("自動重新套用（補上次舊安裝程式沒做到的步驟）"), what="自動重新套用"):
+                    self.root.after(1000, lambda: self._auto_check_update(0))
+                return
 
         def job():
             self._check_updates(manual=False)
@@ -957,19 +987,8 @@ class App:
                     return
                 self.repo = appdir.effective_repo(self.lay)
                 # 2) 套用到 Claude Code（只做「更新」這一項，使用者的勾選不變）
-                self._log("=== 套用新版到 Claude Code ===")
                 # 失敗也要往下走到第 3 步換 exe，否則舊 exe 會永遠卡在同一個錯誤
-                try:
-                    argv = appdir.update_argv(REPO, self.repo, PY) if FROZEN else None
-                    if argv:  # exe 內建的安裝程式碼比 app/ 舊 → 用新版安裝器套用
-                        self._log("（視窗程式內建的安裝程式較舊，改用剛下載的新版安裝器套用）")
-                        code = appdir.run_update(argv, self._log)
-                    else:
-                        state = gm.read_state(self.lay, repo=self.repo, python=PY if FROZEN else None, importer=gm.system_importer(PY) if FROZEN else gm.video.default_importer)
-                        code = gm.apply_form(self.lay, PY, state, gm.form_from_state(state), self._log, repo=self.repo)
-                    self._log(f"=== 套用{'完成' if code == 0 else '完成但有項目失敗（見 ❌）'}；重開 Claude Code 對話後生效 ===")
-                except Exception as e:  # noqa: BLE001
-                    self._log(f"❌ 套用失敗：{type(e).__name__}: {e}；繼續檢查視窗程式（換成新版 exe 後再按「套用」）")
+                self._apply_update_now("套用新版到 Claude Code")
             # 3) exe 本身
             if not FROZEN:
                 self._log("原始碼模式：視窗程式隨 git pull 更新，不用換 exe")
