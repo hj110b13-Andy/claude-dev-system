@@ -1,5 +1,12 @@
 # claude-dev-system 交接紀錄
 
+## 2026-11-30：v0.39.3 已發布（舊安裝程式套用新版的偵測與自動修復）
+
+- 使用者：「看起來沒有照建議設定，這有在預期內嗎?」——設定視窗 claude.ai 同步 skill 全是「完整」。根因：0.38 前的 exe 一鍵更新到 0.39.2，用內建舊碼套用 → 沒寫 skillOverrides、manifest schema 3，verify 仍全過。本機已用新版 `update` 補上（12 項 name-only）。
+- 使用者：「好，加那個檢查並發新版」→ manifest 記 `installerCode`；`commands.stale_apply` 給 verify 列 ❌；設定視窗開窗偵測到就自動重新套用。刻意不升 MANIFEST_SCHEMA（升了 0.39.1／0.39.2 exe 讀 manifest 會 RuntimeError）。
+- 順修：`test_v028.VerifyGate` 原本讀真機記憶體（本機可用 2.85 GB < 3 GB 時 3 項失敗），改替身。
+- 注意：GitHub 主線是 `main`，本機 `master` 已過時（停在 0.32.0）；之後在 `main` 上工作。這台沒裝 `gh`，Release 用 GitHub API 確認（exe＋.sha256 都在、release-exe 與 tests 都 success）。
+
 ## 2026-11-25：v0.30.1～v0.31.1（長結果不漏看、截斷守門、設定視窗文字、call 免費優先）
 
 - 使用者問「每個都有確認過會先用免金鑰版，然後不能用時會切換到金鑰版了嗎?」→ 實測（真的連線）：正常時 parallel、exa、firecrawl、context7 用免金鑰，tavily 因免金鑰當日額度已用完而真的換成 tavily-key；把免金鑰版模擬成限流時，5 家的 search、fetch（4 家）、call context7 全部自動換成對應 -key 且金鑰版真的回結果。deepwiki、mslearn 沒有金鑰版，限流就失敗（預期）。
