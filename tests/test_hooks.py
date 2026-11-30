@@ -1020,12 +1020,12 @@ class AnswerCheck(unittest.TestCase):
         self.ac.WS_DIR = str(self.tmp / "ws")
         self.addCleanup(setattr, self.ac, "WS_DIR", old_ws)
 
-    def run_file(self, text, prompt=None, transcript=None):
-        """transcript=None：不查網址出處（只測守門規則）；給路徑：用那份假對話紀錄查出處。"""
+    def run_file(self, text, prompt=None, transcript=None, extra=()):
+        """transcript=None：不查網址出處（只測守門規則）；給路徑：用那份假對話紀錄查出處。extra＝其他參數（例如 --excerpt）。"""
         f = self.tmp / "d.md"
         f.write_text(text, encoding="utf-8")
-        extra = ["--transcript", str(transcript)] if transcript else ["--no-provenance"]
-        return self.ac.main(["--file", str(f)] + (["--prompt", prompt] if prompt else []) + extra)
+        prov = ["--transcript", str(transcript)] if transcript else ["--no-provenance"]
+        return self.ac.main(["--file", str(f)] + (["--prompt", prompt] if prompt else []) + prov + list(extra))
 
     def test_main_provenance_uses_given_transcript(self):
         # 2026-11-29：test_same_rules_as_stop_guard 在全套測試偶發失敗——main() 讀到真實對話紀錄；改成明確給紀錄
@@ -1050,6 +1050,17 @@ class AnswerCheck(unittest.TestCase):
         self.assertEqual(self.run_file(long + "我建議先改門檻〔已查證〕（[來源](https://x.y)），2024 年漲了 30%（[來源](https://x.y)）。", "你建議怎麼做？"), 0)
         self.assertEqual(self.run_file(long + "方案 1：加檢查，30%。", "同意"), 0, "不是問句也不是問建議：照守門規則放行")
         self.assertEqual(self.ac.main(["--file", str(self.tmp / "none.md")]), 2)
+
+    def test_excerpt_mode_checks_short_key_sentences(self):
+        # 0.40.0：只貼關鍵句（使用者 2026-11-30「好，先做第 1 項並跑評測」）；摘錄很短，不能因為「回答太短」就放行
+        short = "我建議先改門檻，2024 年漲了 30%。"
+        self.assertEqual(self.ac.check(short, "你建議怎麼做？", ug), [], "整份模式：太短照舊放行")
+        self.assertEqual(len(self.ac.check(short, "你建議怎麼做？", ug, excerpt=True)), 2, "摘錄模式：兩項都要擋")
+        self.assertEqual(ug.SG_MIN_ANSWER, 200, "共用的模組常數要還原")
+        ok = "我建議先改門檻〔已查證〕（[來源](https://x.y)），2024 年漲了 30%（[來源](https://x.y)）。"
+        self.assertEqual(self.ac.check(ok, "你建議怎麼做？", ug, excerpt=True), [])
+        self.assertEqual(self.run_file(short, "你建議怎麼做？", extra=["--excerpt"]), 1)
+        self.assertIn("--excerpt", ug.CHECK_CMD, "hook 提示要用摘錄模式")
 
     def test_source_links_must_have_been_seen_this_session(self):
         # 0.35.0：參考 GroundCheck——來源連結要這場對話真的搜到或打開過；Claude 自己寫過的不算

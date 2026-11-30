@@ -7,8 +7,8 @@ https://code.claude.com/docs/en/hooks），所以把檢查移到回答之前：�
 判斷規則與 Stop 的查證／建議守門是同一套（唯一來源：hooks/usage_guard.py 的 sg_judge／sg_reco_judge），這裡不另寫。
 
 用法（0.35.0 起建議用標準輸入，一次 Bash 呼叫就做完，不用先 Write 草稿檔——少一次模型呼叫）：
-  py -3 ~/.claude/claude-dev-system/tools/answer-check.py --prompt "使用者的問題" <<'EOF'
-  （完整回答草稿）
+  py -3 ~/.claude/claude-dev-system/tools/answer-check.py --excerpt --prompt "使用者的問題" <<'EOF'
+  （回答裡含年份、數字、來源連結或建議的句子，一句一行；不加 --excerpt 就貼完整草稿）
   EOF
   或 --file 草稿.md。沒給 --prompt：當成「使用者在問問題、也在問建議」，兩項都嚴格檢查。
 
@@ -16,6 +16,9 @@ https://code.claude.com/docs/en/hooks），所以把檢查移到回答之前：�
 而不只是有沒有附）：草稿裡每個網址必須出現在這場對話的工具結果、工具參數、使用者訊息或 websearch.py 存檔裡；
 Claude 自己前面寫過的文字不算（可能是它自己編的）。對話紀錄自動找（~/.claude/projects/<目前資料夾>/ 最新的 .jsonl），
 可用 --transcript 指定；找不到就跳過這項並說明。
+0.40.0 加 --excerpt（摘錄模式，hook 提示的預設用法）：只貼草稿裡含年份、數字、來源連結或建議的句子（照要送出的原文、一句一行），
+不貼整份。使用者 2026-11-30「主要成本來源還能在盡可能不失品質的情況下減少嗎?」→「好，先做第 1 項並跑評測」：這一步原本占輸出 35%
+（草稿整份寫一次、正式回答再寫一次）。判斷規則不變；摘錄通常很短，所以摘錄模式不套用「回答太短就放行」的門檻（SG_MIN_ANSWER）。
 結束碼：0＝通過，1＝要改（每項印一行該怎麼改），2＝用法錯誤。
 """
 from __future__ import annotations
@@ -113,9 +116,17 @@ def unseen_urls(answer: str, seen: str) -> list[str]:
     return out
 
 
-def check(answer: str, prompt: str | None, ug=None, seen: str | None = None) -> list[str]:
-    """回要改的項目清單；空清單＝通過。seen＝這場對話外來文字（None＝不查網址出處）。"""
+def check(answer: str, prompt: str | None, ug=None, seen: str | None = None, excerpt: bool = False) -> list[str]:
+    """回要改的項目清單；空清單＝通過。seen＝這場對話外來文字（None＝不查網址出處）。
+    excerpt＝只給了關鍵句摘錄：不套用最短長度門檻（其他判斷與整份草稿相同）。"""
     ug = ug or load_guard()
+    if excerpt:  # 判斷函式讀模組常數 SG_MIN_ANSWER：暫時設 0，檢查完還原（ug 可能是呼叫端共用的物件）
+        old = ug.SG_MIN_ANSWER
+        ug.SG_MIN_ANSWER = 0
+        try:
+            return check(answer, prompt, ug, seen, excerpt=False)
+        finally:
+            ug.SG_MIN_ANSWER = old
     prompt = ug.sg_clean_prompt(prompt) if prompt else STRICT_PROMPT
     issues = []
     if ug.sg_reco_judge(answer, prompt):
@@ -136,6 +147,7 @@ def main(argv=None) -> int:
     ap.add_argument("--prompt", help="使用者的問題；不給就兩項都嚴格檢查")
     ap.add_argument("--transcript", help="這場對話的 .jsonl；不給就自動找")
     ap.add_argument("--no-provenance", action="store_true", help="不查網址出處")
+    ap.add_argument("--excerpt", action="store_true", help="只給了關鍵句摘錄（含年份、數字、來源連結、建議的句子）：不套用最短長度門檻")
     a = ap.parse_args(argv)
     try:
         if a.file:
@@ -156,9 +168,9 @@ def main(argv=None) -> int:
             seen = seen_text(tp)
         else:
             print("（找不到這場對話的紀錄，這次不查網址出處）")
-    issues = check(answer, a.prompt, seen=seen)
+    issues = check(answer, a.prompt, seen=seen, excerpt=a.excerpt)
     if not issues:
-        print("通過：可以送出（正式回答照草稿內容，不要再加「補充」段）。")
+        print("通過：可以送出（" + ("這些句子在正式回答裡照原文寫" if a.excerpt else "正式回答照草稿內容") + "，不要再加「補充」段）。")
         return 0
     print("要改（改草稿後重跑，通過才送出）：")
     for i in issues:

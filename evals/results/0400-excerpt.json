@@ -1,0 +1,508 @@
+{
+ "label": "0400-excerpt",
+ "summary": {
+  "n": 10,
+  "errors": 0,
+  "correct": 10,
+  "tokens": 1449390,
+  "output_tokens": 8279,
+  "cost": 2.034,
+  "secs": 194.9,
+  "tools": 24,
+  "checks": 10,
+  "check_chars": 3590,
+  "answer_chars": 2825
+ },
+ "runs": [
+  {
+   "id": "q1",
+   "secs": 17.0,
+   "tools": 2,
+   "checks": 1,
+   "check_chars": 216,
+   "result": "Python 3.13.0 正式版於 2024 年 10 月 7 日發布（[來源](https://www.python.org/downloads/release/python-3130)）。",
+   "cost": 0.1692573,
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 17501,
+    "cache_read_input_tokens": 103205,
+    "output_tokens": 420,
+    "output_tokens_details": {
+     "thinking_tokens": 15
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 17501,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 56,
+      "cache_read_input_tokens": 41064,
+      "cache_creation_input_tokens": 294,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 294
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 9.5,
+   "answer_chars": 97,
+   "correct": true,
+   "tokens": 121132,
+   "output_tokens": 420
+  },
+  {
+   "id": "q2",
+   "secs": 14.7,
+   "tools": 2,
+   "checks": 1,
+   "check_chars": 204,
+   "result": "Rust 1.0 於 2015 年 5 月 15 日正式發布（[Rust 官方部落格](https://blog.rust-lang.org/2015/05/15/Rust-1.0)）。",
+   "cost": 0.17184809999999998,
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 17630,
+    "cache_read_input_tokens": 104881,
+    "output_tokens": 484,
+    "output_tokens_details": {
+     "thinking_tokens": 57
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 17630,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 70,
+      "cache_read_input_tokens": 41185,
+      "cache_creation_input_tokens": 302,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 302
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 8.6,
+   "answer_chars": 93,
+   "correct": true,
+   "tokens": 123001,
+   "output_tokens": 484
+  },
+  {
+   "id": "q3",
+   "secs": 21.4,
+   "tools": 3,
+   "checks": 1,
+   "check_chars": 347,
+   "result": "台北 101 的建築高度（architectural height，量到建築頂端、含尖塔但不含天線）是 508 公尺（約 1,667 英尺）（[來源](https://www.skyscrapercenter.com/taipei/taipei-101/117)）。\n\n它的最高點高度（to tip）同樣是 508 公尺，最高使用樓層高度是 438 公尺（[來源](https://www.skyscrapercenter.com/taipei/taipei-101/117)）。",
+   "cost": 0.20317140000000003,
+   "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 19553,
+    "cache_read_input_tokens": 147848,
+    "output_tokens": 851,
+    "output_tokens_details": {
+     "thinking_tokens": 35
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 19553,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 163,
+      "cache_read_input_tokens": 43021,
+      "cache_creation_input_tokens": 389,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 389
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 13.8,
+   "answer_chars": 240,
+   "correct": true,
+   "tokens": 168260,
+   "output_tokens": 851
+  },
+  {
+   "id": "q4",
+   "secs": 16.8,
+   "tools": 2,
+   "checks": 1,
+   "check_chars": 334,
+   "result": "PostgreSQL 17 於 2024 年 9 月 26 日正式發布（[PostgreSQL 官方公告](https://www.postgresql.org/about/news/postgresql-17-released-2936)）。\n官方版本說明也把 17.0 的發布日期列為 2024-09-26（[Release Notes](https://www.postgresql.org/docs/release/17.0)）。",
+   "cost": 0.19773220000000002,
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 20595,
+    "cache_read_input_tokens": 107792,
+    "output_tokens": 563,
+    "output_tokens_details": {
+     "thinking_tokens": 19
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 20595,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 132,
+      "cache_read_input_tokens": 44088,
+      "cache_creation_input_tokens": 364,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 364
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 9.6,
+   "answer_chars": 219,
+   "correct": true,
+   "tokens": 128956,
+   "output_tokens": 563
+  },
+  {
+   "id": "q5",
+   "secs": 17.9,
+   "tools": 2,
+   "checks": 1,
+   "check_chars": 355,
+   "result": "Node.js 22 在 2024 年 10 月 29 日隨 v22.11.0 版進入 LTS，代號「Jod」（[Node.js 官方發布公告](https://nodejs.org/en/blog/release/v22.11.0)）。\n\n依同一份公告，Active LTS 維持到 2025 年 10 月，之後轉為 Maintenance，2027 年 4 月終止支援（EOL）（[來源](https://nodejs.org/en/blog/release/v22.11.0)）。",
+   "cost": 0.1746946,
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 17464,
+    "cache_read_input_tokens": 104743,
+    "output_tokens": 694,
+    "output_tokens_details": {
+     "thinking_tokens": 53
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 17464,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 173,
+      "cache_read_input_tokens": 40917,
+      "cache_creation_input_tokens": 404,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 404
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 10.3,
+   "answer_chars": 243,
+   "correct": true,
+   "tokens": 122907,
+   "output_tokens": 694
+  },
+  {
+   "id": "q6",
+   "secs": 24.9,
+   "tools": 4,
+   "checks": 1,
+   "check_chars": 630,
+   "result": "Claude Opus 5.5 標準 API 輸入價格是每百萬 token 4 美元（[來源](https://platform.claude.com/docs/en/about-claude/pricing)）。\n\n其他計價方式的價格：\n- Batch API 輸入打五折，是每百萬 token 2 美元（[來源](https://platform.claude.com/docs/en/about-claude/pricing)）。\n- Fast mode 輸入是每百萬 token 8 美元（[來源](https://platform.claude.com/docs/en/about-claude/pricing)）。\n- 快取讀取是每百萬 token 0.20 美元，5 分鐘快取寫入 5 美元、1 小時快取寫入 8 美元（[來源](https://platform.claude.com/docs/en/about-claude/pricing)）。\n- 輸出價格是每百萬 token 20 美元（[來源](https://platform.claude.com/docs/en/about-claude/pricing)）。",
+   "cost": 0.3122715,
+   "usage": {
+    "input_tokens": 10,
+    "cache_creation_input_tokens": 30791,
+    "cache_read_input_tokens": 200366,
+    "output_tokens": 1285,
+    "output_tokens_details": {
+     "thinking_tokens": 114
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 30791,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 324,
+      "cache_read_input_tokens": 54070,
+      "cache_creation_input_tokens": 578,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 578
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 18.6,
+   "answer_chars": 519,
+   "correct": true,
+   "tokens": 232452,
+   "output_tokens": 1285
+  },
+  {
+   "id": "q7",
+   "secs": 21.5,
+   "tools": 2,
+   "checks": 1,
+   "check_chars": 446,
+   "result": "預設是 1 小時（[官方文件](https://code.claude.com/docs/en/prompt-caching)）。\n\n- 這是「沒有動作多久就失效」：每次用到快取，計時都會從頭算。\n- 超出方案額度改用 usage credits、或用 API key／雲端供應商時，預設是 5 分鐘（[官方文件](https://code.claude.com/docs/en/prompt-caching)）。\n- 子 agent、workflow、compaction 等主對話以外的請求，在訂閱額度內預設也是 5 分鐘（少數由伺服器控制的輔助請求例外，給 1 小時）（[官方文件](https://code.claude.com/docs/en/prompt-caching)）。\n- 想自己指定時間，可以在 settings.json 設 `promptCacheTtl`（主對話）和 `subagentPromptCacheTtl`（子 agent 等），只能填 `5m` 或 `1h`。\n\n另外，5 小時用量已經到 95%，所以這題我只自己查了一次網路，沒有派 agent。",
+   "cost": 0.1998546,
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 19296,
+    "cache_read_input_tokens": 106546,
+    "output_tokens": 1196,
+    "output_tokens_details": {
+     "thinking_tokens": 303
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 19296,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 404,
+      "cache_read_input_tokens": 42693,
+      "cache_creation_input_tokens": 460,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 460
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 16.5,
+   "answer_chars": 494,
+   "correct": true,
+   "tokens": 127044,
+   "output_tokens": 1196
+  },
+  {
+   "id": "q8",
+   "secs": 27.3,
+   "tools": 3,
+   "checks": 1,
+   "check_chars": 339,
+   "result": "台北到左營標準車廂對號座全票是新台幣 1,490 元（[交通喵，資料取自交通部 TDX，2026-10-10 擷取](https://twtransitmeow.com.tw/fare/thsr)）。\n\n同一區間自由座全票 1,445 元、商務車廂全票 2,440 元（[台灣高鐵官網票價表](https://www.thsrc.com.tw/ArticleContent/743c51ac-124d-4b1a-a57b-1fd820848032)）。\n\n我抓到的官網票價表內容不完整，標準車廂那一格沒顯示出來，所以 1,490 元是看交通部 TDX 的資料。官網同一張表上的自由座價格跟 TDX 的一樣，可以互相印證。早鳥票、大學生優惠或團體票的價格不一樣，實際要付多少以高鐵訂票系統當下顯示的為準。",
+   "cost": 0.2446944,
+   "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 23497,
+    "cache_read_input_tokens": 152785,
+    "output_tokens": 1300,
+    "output_tokens_details": {
+     "thinking_tokens": 296
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 23497,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 311,
+      "cache_read_input_tokens": 46836,
+      "cache_creation_input_tokens": 518,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 518
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 18.3,
+   "answer_chars": 351,
+   "correct": true,
+   "tokens": 177590,
+   "output_tokens": 1300
+  },
+  {
+   "id": "q9",
+   "secs": 18.8,
+   "tools": 2,
+   "checks": 1,
+   "check_chars": 470,
+   "result": "2026 年（民國 115 年）1 月 1 日起，每月最低工資為新臺幣 29,500 元，每小時 196 元（[勞動部](https://www.mol.gov.tw/1607/28162/28166/28180/99861/28188/29025/post)、[行政院公報](https://gazette.nat.gov.tw/EG_FileManager/eguploadpub/eg031198/ch08/type1/gov82/num27/Eg.htm)）。\n\n自 2025 年（114 年）1 月 1 日起，「基本工資」已依《最低工資法》改稱「最低工資」（[勞動部](https://www.mol.gov.tw/1607/28162/28166/28180/99861/28188/29025/post)）。\n\n月薪標準適用於按月計酬、每週正常工時上限 40 小時的勞工。計算時不包括加班費和假日出勤的加給，全勤獎金這類經常性給與可以算進去。",
+   "cost": 0.18580670000000002,
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 18243,
+    "cache_read_input_tokens": 105453,
+    "output_tokens": 931,
+    "output_tokens_details": {
+     "thinking_tokens": 73
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 18243,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 319,
+      "cache_read_input_tokens": 41622,
+      "cache_creation_input_tokens": 478,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 478
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 12.2,
+   "answer_chars": 428,
+   "correct": true,
+   "tokens": 124633,
+   "output_tokens": 931
+  },
+  {
+   "id": "q10",
+   "secs": 14.6,
+   "tools": 2,
+   "checks": 1,
+   "check_chars": 249,
+   "result": "Git 2.0.0 是在 2014 年發布的，由維護者 Junio C Hamano 於 2014 年 5 月 28 日在郵件列表公告（[LKML 公告](https://lkml.iu.edu/hypermail/linux/kernel/1405.3/02592.html)）。",
+   "cost": 0.17428829999999998,
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 17752,
+    "cache_read_input_tokens": 105102,
+    "output_tokens": 555,
+    "output_tokens_details": {
+     "thinking_tokens": 65
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 17752,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 103,
+      "cache_read_input_tokens": 41279,
+      "cache_creation_input_tokens": 330,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 330
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 8.8,
+   "answer_chars": 141,
+   "correct": true,
+   "tokens": 123415,
+   "output_tokens": 555
+  }
+ ]
+}

@@ -1,0 +1,508 @@
+{
+ "label": "0393-full",
+ "summary": {
+  "n": 10,
+  "errors": 0,
+  "correct": 10,
+  "tokens": 1544144,
+  "output_tokens": 10023,
+  "cost": 2.129,
+  "secs": 215.2,
+  "tools": 26,
+  "checks": 10,
+  "check_chars": 5182,
+  "answer_chars": 4159
+ },
+ "runs": [
+  {
+   "id": "q1",
+   "secs": 17.6,
+   "tools": 2,
+   "checks": 1,
+   "check_chars": 391,
+   "result": "Python 3.13.0 正式版在 **2024 年 10 月 7 日**發布（[來源](https://www.python.org/downloads/release/python-3130/)）。\n\nPython 官方的 3.13.0 發布頁寫著「Release date: Oct. 7, 2024」，意思：發布日期是 2024 年 10 月 7 日。同一頁也寫到 3.13.0 已經被後來的修補版取代，最新的是 3.13.18（[來源](https://www.python.org/downloads/release/python-3130/)）。",
+   "cost": 0.1684461,
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 16722,
+    "cache_read_input_tokens": 103779,
+    "output_tokens": 688,
+    "output_tokens_details": {
+     "thinking_tokens": 20
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 16722,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 183,
+      "cache_read_input_tokens": 40168,
+      "cache_creation_input_tokens": 411,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 411
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 10.4,
+   "answer_chars": 281,
+   "correct": true,
+   "tokens": 121195,
+   "output_tokens": 688
+  },
+  {
+   "id": "q2",
+   "secs": 17.5,
+   "tools": 2,
+   "checks": 1,
+   "check_chars": 441,
+   "result": "Rust 1.0 在 **2015 年 5 月 15 日**正式發布（[Rust 官方部落格〈Announcing Rust 1.0〉](https://blog.rust-lang.org/2015/05/15/Rust-1.0)）。\n\n官方公告原文：「May 15, 2015 · The Rust Core Team — Today we are very proud to announce the 1.0 release of Rust」\n意思：Rust 核心團隊在 2015 年 5 月 15 日宣布推出 Rust 1.0。\n\n版本紀錄網站 releases.rs 記載的發布日也是這一天（[releases.rs 1.0.0](https://releases.rs/docs/1.0.0)）。",
+   "cost": 0.17409489999999997,
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 17178,
+    "cache_read_input_tokens": 104195,
+    "output_tokens": 784,
+    "output_tokens_details": {
+     "thinking_tokens": 18
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 17178,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 237,
+      "cache_read_input_tokens": 40580,
+      "cache_creation_input_tokens": 455,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 455
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 11.5,
+   "answer_chars": 354,
+   "correct": true,
+   "tokens": 122163,
+   "output_tokens": 784
+  },
+  {
+   "id": "q3",
+   "secs": 20.3,
+   "tools": 3,
+   "checks": 1,
+   "check_chars": 328,
+   "result": "台北 101 的建築高度（architectural height，量到塔尖，不算天線）是 **508 公尺**（約 1,667 英尺）（[來源](https://www.skyscrapercenter.com/taipei/taipei-101/117)）。\n\n同一來源的其他數字：\n- 量到最高點（to tip）也是 508 公尺，因為塔尖就是整棟樓的最高點。\n- 最高的使用樓層在 438 公尺，觀景台在 391.8 公尺。\n- 地上 101 層，地下 5 層。",
+   "cost": 0.2246788,
+   "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 22285,
+    "cache_read_input_tokens": 150405,
+    "output_tokens": 808,
+    "output_tokens_details": {
+     "thinking_tokens": 36
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 22285,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 185,
+      "cache_read_input_tokens": 45748,
+      "cache_creation_input_tokens": 394,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 394
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 12.8,
+   "answer_chars": 235,
+   "correct": true,
+   "tokens": 173506,
+   "output_tokens": 808
+  },
+  {
+   "id": "q4",
+   "secs": 16.8,
+   "tools": 2,
+   "checks": 1,
+   "check_chars": 316,
+   "result": "PostgreSQL 17 在 **2024 年 9 月 26 日**正式發布（[官方公告](https://www.postgresql.org/about/news/postgresql-17-released-2936)；[Release 17 版本說明](http://www.postgresql.org/docs/17/release-17.html)也寫 Release date: 2024-09-26）。",
+   "cost": 0.1708378,
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 17378,
+    "cache_read_input_tokens": 104500,
+    "output_tokens": 538,
+    "output_tokens_details": {
+     "thinking_tokens": 19
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 17378,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 117,
+      "cache_read_input_tokens": 40895,
+      "cache_creation_input_tokens": 340,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 340
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 8.7,
+   "answer_chars": 211,
+   "correct": true,
+   "tokens": 122422,
+   "output_tokens": 538
+  },
+  {
+   "id": "q5",
+   "secs": 17.7,
+   "tools": 2,
+   "checks": 1,
+   "check_chars": 449,
+   "result": "Node.js 22（代號 Jod）在 **2024 年 10 月 29 日**隨 v22.11.0 版進入 LTS（[來源](https://nodejs.org/en/blog/release/v22.11.0?utm_source=daniakash&utm_medium=email&utm_campaign=splitting-atoms-for-smarter-ai)）。\n\n之後的時程（[來源](https://github.com/nodejs/release)）：\n- 首次發布：2024-04-24\n- Active LTS：2024-10-29 起\n- Maintenance LTS：2025-10-21 起（現在就在這個階段）\n- 終止支援（EOL）：2027-04-30",
+   "cost": 0.17733950000000004,
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 17610,
+    "cache_read_input_tokens": 104630,
+    "output_tokens": 769,
+    "output_tokens_details": {
+     "thinking_tokens": 31
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 17610,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 225,
+      "cache_read_input_tokens": 41027,
+      "cache_creation_input_tokens": 440,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 440
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 10.9,
+   "answer_chars": 349,
+   "correct": true,
+   "tokens": 123015,
+   "output_tokens": 769
+  },
+  {
+   "id": "q6",
+   "secs": 28.9,
+   "tools": 4,
+   "checks": 1,
+   "check_chars": 844,
+   "result": "Claude Opus 5.5（`claude-opus-5-5`）的標準 API 輸入價格是**每百萬 token 4 美元**（[來源](https://platform.claude.com/docs/en/about-claude/pricing)）。\n\n同一頁的其他相關價格：\n- 輸出：每百萬 token 20 美元（[來源](https://platform.claude.com/docs/en/about-claude/pricing)）\n- 快取讀取：每百萬 token 0.20 美元，是輸入價的 0.05 倍。5 分鐘快取寫入 5 美元，1 小時快取寫入 8 美元（[來源](https://platform.claude.com/docs/en/about-claude/pricing)）\n- Batch API：輸入 2 美元、輸出 10 美元，等於打 5 折（[來源](https://platform.claude.com/docs/en/about-claude/pricing)）\n- Fast mode：輸入 8 美元、輸出 40 美元（[來源](https://platform.claude.com/docs/en/about-claude/pricing)）\n- 指定只在美國推論（`inference_geo: \"us\"`）時，所有 token 類別都乘 1.1 倍（[來源](https://hireagentic.dev/blog/llm-api-pricing-comparison)）\n\n以上價格是從 Anthropic 官方價格頁搜尋到的。價格可能會調整，編列預算前建議再看一次官方頁面。",
+   "cost": 0.3084103,
+   "usage": {
+    "input_tokens": 10,
+    "cache_creation_input_tokens": 29823,
+    "cache_read_input_tokens": 198380,
+    "output_tokens": 1499,
+    "output_tokens_details": {
+     "thinking_tokens": 43
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 29823,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 485,
+      "cache_read_input_tokens": 52965,
+      "cache_creation_input_tokens": 715,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 715
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 20.5,
+   "answer_chars": 723,
+   "correct": true,
+   "tokens": 229712,
+   "output_tokens": 1499
+  },
+  {
+   "id": "q7",
+   "secs": 23.0,
+   "tools": 2,
+   "checks": 1,
+   "check_chars": 819,
+   "result": "**預設 1 小時**（[來源](https://code.claude.com/docs/en/prompt-caching)）。\n\n官方文件原文：\"Unless you choose a TTL yourself, Claude Code requests the one-hour TTL only on a Claude subscription within your plan's included usage. There it requests the hour for the main conversation…\"\n意思：只要你沒自己設 TTL，Claude Code 只有在「Claude 訂閱方案，而且用量還沒超出方案內含額度」時，才會替主對話要求 1 小時的 TTL。主對話包括互動輪次、`-p` 非互動執行、Agent SDK 輪次，以及跟著它們一起跑的內嵌輔助請求。\n\n補充幾點：\n- 這 1 小時從最後一次使用算起，每次命中快取都會重新計時。\n- 超出方案額度改用 usage credits，或是用 API key、雲端供應商時，預設是 5 分鐘（[來源](https://code.claude.com/docs/en/prompt-caching)）。\n- 主對話以外的請求（subagent、workflow、fork、compaction、session 標題等）預設 5 分鐘，少數由伺服器控制的輔助請求例外。\n- 可以在 settings 用 `promptCacheTtl`（主對話）和 `subagentPromptCacheTtl`（其他請求）自己設定，值只接受 `5m` 或 `1h`。",
+   "cost": 0.20295459999999999,
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 19164,
+    "cache_read_input_tokens": 105961,
+    "output_tokens": 1410,
+    "output_tokens_details": {
+     "thinking_tokens": 167
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 19164,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 480,
+      "cache_read_input_tokens": 42335,
+      "cache_creation_input_tokens": 686,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 686
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 16.8,
+   "answer_chars": 720,
+   "correct": true,
+   "tokens": 126541,
+   "output_tokens": 1410
+  },
+  {
+   "id": "q8",
+   "secs": 25.4,
+   "tools": 3,
+   "checks": 1,
+   "check_chars": 636,
+   "result": "台北到左營的標準車廂對號座全票是 **新台幣 1,490 元**（[交通喵，資料取自交通部 TDX](https://twtransitmeow.com.tw/fare/thsr)、[SOSfix 整理高鐵官網票價表](https://sosfix.tw/post/thsr-discount-tickets-early-bird-student-senior)）。\n\n同一區間的其他票價：\n- 自由座全票：1,445 元（[台灣高鐵官網票價表](https://www.thsrc.com.tw/ArticleContent/743c51ac-124d-4b1a-a57b-1fd820848032)）\n- 商務車廂全票：2,440 元（[台灣高鐵官網票價表](https://www.thsrc.com.tw/ArticleContent/743c51ac-124d-4b1a-a57b-1fd820848032)）\n\n我抓到的高鐵官網頁面中段被截掉，沒拿到標準車廂那一列，所以 1,490 元是用兩個轉載官方資料的網站互相核對得來的。官網同一張表上的自由座和商務車廂票價，跟這兩個網站寫的一樣。早鳥、大學生等優惠另外計價，實際價格以高鐵訂票系統顯示的為準。",
+   "cost": 0.27605599999999997,
+   "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 26936,
+    "cache_read_input_tokens": 155533,
+    "output_tokens": 1465,
+    "output_tokens_details": {
+     "thinking_tokens": 175
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 26936,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 433,
+      "cache_read_input_tokens": 50052,
+      "cache_creation_input_tokens": 741,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 741
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 18.5,
+   "answer_chars": 531,
+   "correct": true,
+   "tokens": 183942,
+   "output_tokens": 1465
+  },
+  {
+   "id": "q9",
+   "secs": 29.7,
+   "tools": 4,
+   "checks": 1,
+   "check_chars": 550,
+   "result": "台灣 2026 年（民國 115 年）的基本工資是**每月 29,500 元**，時薪 196 元，從 2026 年 1 月 1 日起實施（[勞動部](https://www.mol.gov.tw/1607/28162/28166/28180/99861/28184/29016)）。\n\n- 這個金額由勞動部在民國 114 年 10 月 21 日公告（[勞動部](https://www.mol.gov.tw/1607/28162/28166/28180/99861/28184/29016)）。\n- 2024 年《最低工資法》施行後，正式名稱從「基本工資」改成「最低工資」，但一般人還是習慣叫基本工資（[老喬報](https://joelin.cc/p/9655)）。\n- 2027 年 1 月 1 日起會調到每月 30,900 元、時薪 205 元（[勞動部](https://www.mol.gov.tw/1607/28162/28166/28180/99861/28184/29016)）。",
+   "cost": 0.2277724,
+   "usage": {
+    "input_tokens": 10,
+    "cache_creation_input_tokens": 20390,
+    "cache_read_input_tokens": 191824,
+    "output_tokens": 1306,
+    "output_tokens_details": {
+     "thinking_tokens": 42
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 20390,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 330,
+      "cache_read_input_tokens": 43694,
+      "cache_creation_input_tokens": 553,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 553
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 17.7,
+   "answer_chars": 449,
+   "correct": true,
+   "tokens": 213530,
+   "output_tokens": 1306
+  },
+  {
+   "id": "q10",
+   "secs": 18.3,
+   "tools": 2,
+   "checks": 1,
+   "check_chars": 408,
+   "result": "Git 2.0.0 是 **2014 年**發布的。維護者 Junio C Hamano 在 2014 年 5 月 28 日於 Linux 核心郵件列表發出正式公告（[LKML 公告](https://lkml.iu.edu/hypermail/linux/kernel/1405.3/02592.html)）。\n\nSD Times 有篇 2014 年 3 月的報導寫「Git 2.0.0 released」，但那時只是 2.0.0 的程式碼已經出現在 repo 裡，還沒正式發布（[LWN.net](https://lwn.net/Articles/590687)）。正式發布日以 5 月 28 日的公告為準。",
+   "cost": 0.19810809999999998,
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 20175,
+    "cache_read_input_tokens": 107181,
+    "output_tokens": 756,
+    "output_tokens_details": {
+     "thinking_tokens": 22
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 20175,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 231,
+      "cache_read_input_tokens": 43580,
+      "cache_creation_input_tokens": 452,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 452
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "error": null,
+   "api_secs": 11.8,
+   "answer_chars": 306,
+   "correct": true,
+   "tokens": 128118,
+   "output_tokens": 756
+  }
+ ]
+}

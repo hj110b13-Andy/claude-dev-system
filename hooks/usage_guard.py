@@ -1891,7 +1891,7 @@ def deferred_feedback_msg(payload, st, now=None):
             "websearch.py 截斷的結果先 --grep 再下「查不到」。唯一例外：上一則的結論是錯的（例如寫查不到其實有），在這則開頭用一句話更正。")
 
 
-CHECK_CMD = "py -3 ~/.claude/claude-dev-system/tools/answer-check.py --prompt \"<使用者的問題>\" <<'EOF'（換行貼完整回答草稿，再換行 EOF）"  # 0.35.0：標準輸入，一次 Bash 呼叫做完（原本 Write＋Bash 兩次）
+CHECK_CMD = "py -3 ~/.claude/claude-dev-system/tools/answer-check.py --excerpt --prompt \"<使用者的問題>\" <<'EOF'（換行貼回答裡含年份、數字、來源連結或建議的句子，一句一行、照要送出的原文，再換行 EOF）"  # 0.35.0：標準輸入，一次 Bash 呼叫做完（原本 Write＋Bash 兩次）；0.40.0：只貼關鍵句（整份草稿占輸出 35%）
 
 
 # 0.34.1：只在問數字／事實或問建議時提醒（使用者 2026-11-29：「照第 1 點收窄」）。0.34.0 是「任何問句」（嗎、？、什麼、怎麼…），
@@ -1916,8 +1916,8 @@ def reco_prompt_msg(payload, st=None, now=None):
     if not reco and not sg_asks_fact(prompt):
         return None
     what = "數字旁附行內來源、每項建議標〔已查證〕／〔未查證〕" if reco else "年份或帶單位的數字旁附行內來源（不是事實宣稱就末尾加〔不含待查證事實〕）"
-    return ("【送出前檢查（hook）】這題的回答若會寫到年份、數字" + ("或建議、做法" if reco else "") + "：先用一次 Bash 呼叫把完整回答草稿交給檢查工具 `"
-            + CHECK_CMD + "`（會查格式，也會查每個來源連結這場對話是否真的打開過），照它列的改到通過，才把草稿內容當正式回答送出（" + what + "）。"
+    return ("【送出前檢查（hook）】這題的回答若會寫到年份、數字" + ("或建議、做法" if reco else "") + "：先用一次 Bash 呼叫把回答裡的關鍵句（不用整份草稿）交給檢查工具 `"
+            + CHECK_CMD + "`（會查格式，也會查每個來源連結這場對話是否真的打開過），照它列的改到通過，才送出正式回答，這些句子照通過的原文寫（" + what + "）。"
             "回答只送一次，送出後不補段。純聊天、沒有數字的短回答不用跑。")
 
 

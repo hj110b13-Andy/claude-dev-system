@@ -1,5 +1,13 @@
 # claude-dev-system 交接紀錄
 
+## 2026-11-30：0.40.0 已發布（送出前檢查只送關鍵句＋查證評測）
+
+- 使用者：「主要成本來源還能在盡可能不失品質的情況下減少嗎?」→ 提 5 項 →「好，先做第 1 項並跑評測」。
+- 已改（未 commit）：`tools/answer-check.py --excerpt`（摘錄模式不套 SG_MIN_ANSWER）、hook CHECK_CMD 與提示改「只貼含年份／數字／來源連結／建議的句子」、core.md／workflow.md 同步、`tests/test_hooks` 加 1 項。
+- 評測：舊 fact_eval.py 遺失（放暫存資料夾），重建 `evals/fact_eval.py`＋`evals/fact-questions.json`（10 題，答案已查證）。數字不能和 11-29 舊題組直接比。
+- 結果（已發布 0.40.0）：答對 10/10 對 10/10；token −6%、輸出 −17%、費用 −4%、秒數 −9%、送檢查字數 −31%（數字見 CHANGELOG 0.40.0，原始結果 evals/results/）。用量 96% 收尾。
+- 下一步候選（待使用者決定）：第 2 項 websearch 結果縮短（要用 evals/fact_eval.py 評測抓整頁次數）；評測只跑 1 次，可加跑幾次看波動。
+
 ## 2026-11-30：v0.39.3 已發布（舊安裝程式套用新版的偵測與自動修復）
 
 - 使用者：「看起來沒有照建議設定，這有在預期內嗎?」——設定視窗 claude.ai 同步 skill 全是「完整」。根因：0.38 前的 exe 一鍵更新到 0.39.2，用內建舊碼套用 → 沒寫 skillOverrides、manifest schema 3，verify 仍全過。本機已用新版 `update` 補上（12 項 name-only）。
