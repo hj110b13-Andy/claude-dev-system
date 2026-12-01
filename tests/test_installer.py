@@ -458,7 +458,7 @@ def fake_mcp_runner(lay: Layout, calls: list):
 
 class ScriptTransport(Base):
     """0.30.0 預設：聯網來源不註冊 MCP，只寫 tools/websearch.py 的伺服器清單；`--web-transport` 可切換。不套 mcp_transport。"""
-    DEFAULTS = {"parallel", "exa", "context7", "deepwiki", "mslearn", "firecrawl"}
+    DEFAULTS = {"parallel", "exa", "context7", "deepwiki", "grepapp", "mslearn", "firecrawl"}
 
     def setUp(self):
         super().setUp()
@@ -480,7 +480,7 @@ class ScriptTransport(Base):
         self.assertEqual([c for c in self.calls if c[0] == "add"], [])
         self.assertEqual(set(self.registry()), self.DEFAULTS)
         code, vlog = commands.verify(self.lay, check_claude=False)
-        self.assertTrue(any("tools/websearch.py" in x and "伺服器清單 6 個" in x for x in vlog), "\n".join(vlog))
+        self.assertTrue(any("tools/websearch.py" in x and "伺服器清單 7 個" in x for x in vlog), "\n".join(vlog))
 
     def test_switch_mcp_then_script_removes_registrations(self):
         commands.apply(self.lay, PY, repo=REPO, mode="install", with_web=True, runner=self.runner)
@@ -502,7 +502,7 @@ class ScriptTransport(Base):
 @mcp_transport
 class WebSources(Base):
     ENV_KEYS = ("CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION", "CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR")
-    DEFAULTS = {"parallel", "exa", "context7", "deepwiki", "mslearn", "firecrawl"}  # web-sources.json 的 default:true 項目
+    DEFAULTS = {"parallel", "exa", "context7", "deepwiki", "grepapp", "mslearn", "firecrawl"}  # web-sources.json 的 default:true 項目
 
     def setUp(self):
         super().setUp()

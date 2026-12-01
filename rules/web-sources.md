@@ -75,6 +75,7 @@ Token 成本：Claude Code 延後載入 MCP 工具 schema，每場對話只佔�
 | tavily | 關（有金鑰者開） | 搜尋／擷取 | 免金鑰需 header `X-Tavily-Access-Mode: keyless`（只開 search／extract）；有金鑰 `?tavilyApiKey=` | 免費方案 1,000 credits／月（基本搜尋 1、進階 2） |
 | context7 | 開 | 程式庫文件 | 不需要；有則 `Authorization: Bearer <key>` header | 免金鑰官方只寫「Low rate limits」（數字未公開）；免費帳號每月 1,000 次、用完每天補 20 次（context7.com/plans，2026-10-27 查） |
 | deepwiki | 開 | GitHub repo 文件 | 不需要 | 未公開；只能查已被 deepwiki.com 索引的公開 repo（沒索引的到該站輸入 repo 即可） |
+| grepapp | 開（0.41.0） | GitHub 程式碼搜尋 | 不需要 | 未公開；Vercel 官方，搜一百萬個以上公開 repo，字串／正規表示式比對（[Vercel](https://vercel.com/blog/grep-a-million-github-repositories-via-mcp)，2026-12-01 實測工具 `searchGitHub`） |
 | mslearn | 開 | 微軟官方文件 | 不需要 | 未公開 |
 | firecrawl | 開（0.7.0 起） | JS 頁面抓取（讀整頁第三步） | 不需要；有則 `Authorization: Bearer <key>`（開全部工具） | 免金鑰依 IP 每日限流、只開 search／scrape／parse、「while eligible」可能收回；有金鑰免費 1,000 credits／月（docs.firecrawl.dev/mcp-server/keyless，2026-10-31 查） |
 
@@ -99,6 +100,7 @@ Token 成本：Claude Code 延後載入 MCP 工具 schema，每場對話只佔�
 |---|---|---|
 | 某個錯誤訊息（含 traceback） | `exa`：把錯誤訊息**原句**當查詢，目標寫明「GitHub issue 或 Stack Overflow 的根因與修法」→ 直接命中 cpython／requests／claude-code 等 repo 的 issue，摘錄常含 root cause 與 workaround | `parallel` 同句再查一次；仍無 → `deepwiki` 問該 repo |
 | 某程式庫怎麼用、參數、版本差異 | `context7` 或直接整頁抓官方文件 | `deepwiki` 讀 repo 文件；檔案路徑與目前內容以 GitHub API／raw 為準 |
+| 文件沒寫清楚、想看真實專案怎麼呼叫某個 API／header／設定鍵 | `grepapp`：把函式名、header 名或設定鍵**原字串**當 query，用 `language` 篩語言 | `exa` 描述式查詢找教學文 |
 | Claude Code 本身（MCP 連不上、`/mcp`、hooks、設定） | `exa`／`parallel` 查 `anthropics/claude-code` issues（`site:github.com anthropics claude-code <症狀>`） | 官方文件 code.claude.com／`claude-code-guide` agent |
 | 微軟相關（PowerShell、.NET、Windows） | `mslearn` | — |
 | 某開源專案的內部邏輯 | `deepwiki` `ask_wiki_question` | 讀原始碼 |

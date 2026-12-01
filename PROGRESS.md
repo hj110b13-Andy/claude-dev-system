@@ -1,5 +1,12 @@
 # claude-dev-system 交接紀錄
 
+## 2026-12-01：0.40.2 與 0.41.0（免費工具調查；接上 grep.app、markitdown、LSP 外掛）
+
+- 使用者：「你再多方管道幫我找找有沒有更多能使用的API或MCP等各式工具……只要不須付費就都可以」→「重複的也可以找……在原本的不夠用時，能夠替代」→「先把不用金鑰的 grep.app、markitdown、LSP 外掛接上，然後一樣用在exe裡，也把還沒用但有查到的也都記錄下來，下次不同裝置或對話也能繼續做。」
+- 0.40.2（已發布）：Tavily 免金鑰月額度用完回 `monthly_cap_reached_bonus_eligible`，websearch 沒判成限流 → 修。
+- 0.41.0：grepapp 來源＋開發工具元件（見 CHANGELOG）。本機已實際裝好：pyright、typescript-language-server（npm）、兩個 LSP 外掛、markitdown 0.1.9、官方市集。
+- **下一步**：`docs/tool-candidates.md`「待接」表——使用者註冊 Jina／Linkup／LangSearch／Serper／Hugging Face 金鑰後逐一接進 websearch.py 當備援並實測；Jina 免金鑰的 read_url 可不等金鑰先接。
+
 ## 2026-11-30：0.40.0 已發布（送出前檢查只送關鍵句＋查證評測）
 
 - 使用者：「主要成本來源還能在盡可能不失品質的情況下減少嗎?」→ 提 5 項 →「好，先做第 1 項並跑評測」。

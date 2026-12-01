@@ -23,6 +23,8 @@ def empty() -> dict:
                      "skillOverridesAdded": {}},  # 0.38.0：本工具寫進 settings.json skillOverrides 的 {名稱: 值}
         "web": {"enabled": False, "mcpAdded": [], "envCreatedKeys": [], "skipped": []},  # 聯網來源（選用）
         "video": {"enabled": False, "packages": [], "python": None},  # 影片來源（選用；0.5.0）
+        # 開發工具（選用；0.41.0：markitdown＋LSP 外掛）。純新增鍵，缺了由 _fill_defaults 補；刻意不升 MANIFEST_SCHEMA（理由同 installerCode）
+        "devtools": {"enabled": False, "packages": [], "plugins": [], "python": None},
         "backups": [],
         # 0.39.3：執行 apply 的安裝程式碼指紋（paths.installer_fingerprint）。舊安裝器不認得這個鍵、寫 manifest 時不會留它，
         # 所以「缺或與來源不同」＝這次是別的（較舊的）程式套用的，見 commands.stale_apply。純新增鍵、缺了由 _fill_defaults 補 None，

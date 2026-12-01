@@ -489,6 +489,15 @@ class App:
         ttk.Entry(vf, textvariable=self.dl_var, width=40).grid(row=1, column=1, sticky="w", padx=8)
         ttk.Button(vf, text="瀏覽…", command=self.pick_dir).grid(row=1, column=2, sticky="w")
 
+        # 開發工具（0.41.0）
+        dv = s.get("devtools") or {"enabled": False, "markitdown": None, "lsp": {}}
+        df = self._section(f"開發工具（markitdown＋LSP 外掛）　markitdown {MARK[dv['markitdown'] is not None]}；語言伺服器 "
+                           f"{sum(1 for v in dv['lsp'].values() if v)}/{len(dv['lsp'])} 在 PATH")
+        self.notes.append(ttk.Label(df, text=gm.TOOL_DESC["devtools"], foreground="#555", wraplength=900, justify="left")); self.notes[-1].grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self.devtools_var = tk.BooleanVar(value=f.devtools_enabled)
+        ttk.Checkbutton(df, text="啟用開發工具（pip 裝 markitdown；有 npm 時補語言伺服器並裝 pyright-lsp、typescript-lsp）", variable=self.devtools_var, command=self.update_diff).grid(row=0, column=0, sticky="w")
+        self._note(df, "語言伺服器：" + ("、".join(f"{b} {MARK[v]}" for b, v in dv["lsp"].items()) or "（無）"), wrap=500, row=0, column=1, sticky="w", padx=8)
+
         # 金鑰
         kf = self._section(f"金鑰（存本機 local.json，不進 repo；框內是目前的值，改了才會更新；搜尋類預設「免費優先」）　共 {len(s['keys'])} 把：已設定 {sum(1 for k in s['keys'].values() if k['present'])}、未設定 {sum(1 for k in s['keys'].values() if not k['present'])}")
         hdr = ("", 9, "bold")
@@ -567,6 +576,7 @@ class App:
         f.servers = {n: v.get() for n, v in self.server_vars.items()}
         f.env = {k: v.get().strip() for k, v in self.env_vars.items()}
         f.video_enabled = self.video_var.get()
+        f.devtools_enabled = self.devtools_var.get()
         f.usage_guard = self.guard_var.get()
         f.source_guard = self.sguard_var.get()
         f.skill_managed = self.skm_var.get()
@@ -656,6 +666,7 @@ class App:
         for n, v in self.server_vars.items():
             v.set(f.servers.get(n, False))
         self.video_var.set(f.video_enabled)
+        self.devtools_var.set(f.devtools_enabled)
         self.guard_var.set(f.usage_guard)
         self.sguard_var.set(f.source_guard)
         if self.state["chrome"]["default_enabled"] is not None and f.chrome_default_enabled is not None:
@@ -1091,6 +1102,7 @@ class App:
         for k, v in self.env_vars.items():
             v.set(f.env.get(k, v.get()))
         self.video_var.set(f.video_enabled)
+        self.devtools_var.set(f.devtools_enabled)
         self.guard_var.set(f.usage_guard)
         self.sguard_var.set(f.source_guard)
         self.skm_var.set(f.skill_managed)

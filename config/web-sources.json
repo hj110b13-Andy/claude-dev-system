@@ -60,6 +60,14 @@
       ],
       "note": "免金鑰、免註冊（Cognition／Devin 官方）；任何公開 GitHub repo 的自動生成文件，可直接問「這個 repo 的 X 怎麼運作」。私有 repo 需 Devin 帳號，本工具不處理。"
     },
+    "grepapp": {
+      "url": "https://mcp.grep.app",
+      "default": true,
+      "tools": [
+        "searchGitHub"
+      ],
+      "note": "免金鑰、免註冊（Vercel 官方，grep.app 的索引）；在一百萬個以上公開 GitHub repo 裡用字串或正規表示式搜程式碼，可用 language／repo／path 篩選。用法：`websearch.py call grepapp searchGitHub '{\"query\":\"…\",\"language\":[\"Python\"]}'`（2026-12-01 實測）。只搜程式碼、不是網頁搜尋。"
+    },
     "mslearn": {
       "url": "https://learn.microsoft.com/api/mcp",
       "default": true,

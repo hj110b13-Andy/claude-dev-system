@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "_comment": "開發工具（選用，0.41.0）唯一來源。安裝器 `--with-devtools`／`install.py devtools` 讀這份：packages 用執行安裝器的 Python 做 pip install；lsp 每項先確認語言伺服器在 PATH（沒有且有 npm 就 npm install -g），再確保官方外掛市集已註冊、用 `claude plugin install <plugin> --scope user` 裝外掛。關閉只取消登記，不解除安裝（套件與外掛可能被別處使用）。",
+  "packages": [
+    "markitdown[pdf,docx,xlsx,pptx]"
+  ],
+  "imports": {
+    "markitdown": "markitdown"
+  },
+  "marketplace": {
+    "name": "claude-plugins-official",
+    "source": "anthropics/claude-plugins-official",
+    "$說明": "只用 VS Code 擴充功能的機器不會自動註冊官方市集，要先 `claude plugin marketplace add`（code.claude.com/docs/en/plugins/troubleshooting〈Marketplace \"claude-plugins-official\" not found〉，2026-12-01 本機實測）。"
+  },
+  "lsp": [
+    {
+      "language": "Python",
+      "plugin": "pyright-lsp@claude-plugins-official",
+      "binary": "pyright-langserver",
+      "npm": ["pyright"]
+    },
+    {
+      "language": "TypeScript／JavaScript",
+      "plugin": "typescript-lsp@claude-plugins-official",
+      "binary": "typescript-language-server",
+      "npm": ["typescript-language-server", "typescript"]
+    }
+  ]
+}

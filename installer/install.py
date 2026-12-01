@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """claude-dev-system 安裝器（只用 Python 標準庫，需 Python ≥ 3.10）。
 
-用法：python installer/install.py [--claude-home 路徑] <check|install|verify|update|uninstall|status|web|video|gui|selftest> [選項]
+用法：python installer/install.py [--claude-home 路徑] <check|install|verify|update|uninstall|status|web|video|devtools|gui|selftest> [選項]
   --claude-home     目標設定目錄（預設：環境變數 CLAUDE_CONFIG_DIR，否則 ~/.claude）；測試時指向暫存資料夾
   --python          hook 用的 Python 執行檔（預設：執行本安裝器的這個 Python）
   --force           install／update：覆蓋使用者改過的本工具檔案或區塊；uninstall：連使用者改過的也刪
@@ -10,6 +10,7 @@
   --no-claude       verify 時不呼叫 claude --version（測試用）
   --with-web        install／update：同時啟用聯網來源（免金鑰搜尋 MCP＋WebSearch 上限 env；細節 docs/web-sources.md）
   --with-video      install／update：同時啟用影片來源（pip 裝 yt-dlp 等，讓 tools/video.py 可用；細節 docs/video.md）
+  --with-devtools   install／update：同時啟用開發工具（pip 裝 markitdown；npm 補語言伺服器並裝官方 LSP 外掛 pyright-lsp、typescript-lsp）
 web 子命令（改本機偏好；偏好存 <CLAUDE_HOME>/claude-dev-system/config/local.json，不進 repo）：
   聯網來源已啟用時立即套用；未啟用時只帶 --key／--env／--key-mode／--usage-guard 只存偏好、不會順便啟用；
   不帶參數、或帶 --enable／--disable 才會啟用（--usage-guard 一律立即同步 settings.json 的 hook）
@@ -18,13 +19,14 @@ web 子命令（改本機偏好；偏好存 <CLAUDE_HOME>/claude-dev-system/conf
   --key-mode 名稱=fallback|always|free   fallback（預設）：免金鑰版與 <名稱>-key 金鑰版並存、規則先用免金鑰；always：只用金鑰版；free：只用免金鑰版（金鑰留著不用，少一個伺服器省 token）
   --usage-guard on|off              開關用量守門 hook（立即同步 settings.json；off：移除且之後 update 也不註冊；規則仍在；加 --show 時只存偏好）
 video 子命令：不帶參數＝啟用（pip 安裝並登記）；--off 取消登記；--show 只檢查依賴與金鑰
+devtools 子命令：不帶參數＝啟用（markitdown＋LSP 外掛，設定在 config/devtools.json）；--off 取消登記（不解除安裝）；--show 只檢查
 gui 子命令：開設定視窗（同 `python installer/gui.py`）：所有開關、金鑰、門檻在視窗裡改，按套用才生效
 selftest 子命令：用全新無頭 claude -p 重跑 config/selftest.json 的全部題目（題數以 --list 為準），比對實際呼叫的工具（--list 列題目、--only 題號 只跑幾題、
   --report-dir 路徑 存每題呼叫清單、--dry-run 只印指令不跑、--smoke 快測三題）；每題印 token 用量，並檢查回答有沒有來源與網址；每題約一場短對話的用量、全部約 20～40 分鐘，只手動跑
 coding-eval 子命令：config/coding-eval.json 的寫程式題，在「裝了本系統」（with）與「沒裝」（without＝claude --safe-mode）各跑一次無頭 claude -p，
   跑完放隱藏測試判定，記錄 token、耗時、工具次數、有沒有自己跑測試（--list、--dry-run、--only 題號、--condition with|without|both、
   --report-dir 存 JSON、--work-dir 保留每場的工作目錄）；每場一次寫程式對話的用量，只手動跑；樣本小，只比成本與耗時
-結束碼：0 成功／全部通過；1 check 或 verify 有 ❌，或 install／update／web／video／uninstall 做完但有項目失敗（輸出有 ❌）；
+結束碼：0 成功／全部通過；1 check 或 verify 有 ❌，或 install／update／web／video／devtools／uninstall 做完但有項目失敗（輸出有 ❌）；
   2 用法或狀態錯誤（尚未安裝、已安裝、參數格式錯、settings.json／CLAUDE.md／local.json 讀不懂、另一個安裝程序正在執行）。
 """
 from __future__ import annotations
@@ -50,13 +52,14 @@ def main(argv=None) -> int:
         return 2
     ap = argparse.ArgumentParser(description="claude-dev-system 安裝器")
     ap.add_argument("--claude-home")
-    ap.add_argument("cmd", choices=["check", "install", "verify", "update", "uninstall", "status", "web", "video", "gui", "selftest", "coding-eval"])
+    ap.add_argument("cmd", choices=["check", "install", "verify", "update", "uninstall", "status", "web", "video", "devtools", "gui", "selftest", "coding-eval"])
     ap.add_argument("--python", default=Path(sys.executable).as_posix())
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--restore-backup", action="store_true")
     ap.add_argument("--no-claude", action="store_true")
     ap.add_argument("--with-web", action="store_true")
     ap.add_argument("--with-video", action="store_true")
+    ap.add_argument("--with-devtools", action="store_true")
     ap.add_argument("--key", action="append", default=[], metavar="名稱=值")
     ap.add_argument("--enable", action="append", default=[], metavar="MCP名稱")
     ap.add_argument("--disable", action="append", default=[], metavar="MCP名稱")
@@ -97,7 +100,7 @@ def main(argv=None) -> int:
     try:
         if a.cmd in ("install", "update"):
             code, log = commands.apply(lay, a.python, force=a.force, mode=a.cmd, with_web=True if a.with_web else None,
-                                       with_video=True if a.with_video else None)
+                                       with_video=True if a.with_video else None, with_devtools=True if a.with_devtools else None)
         elif a.cmd == "web" and a.language is not None:
             code, log = commands.set_language(lay, a.language)
         elif a.cmd == "web":
@@ -105,6 +108,8 @@ def main(argv=None) -> int:
                                             key_mode=a.key_mode, usage_guard=a.usage_guard, transport=a.web_transport)
         elif a.cmd == "video":
             code, log = commands.video_config(lay, a.python, off=a.off, show=a.show)
+        elif a.cmd == "devtools":
+            code, log = commands.devtools_config(lay, a.python, off=a.off, show=a.show)
         elif a.cmd == "uninstall":
             code, log = commands.uninstall(lay, force=a.force, restore_backup=a.restore_backup)
         elif a.cmd == "verify":

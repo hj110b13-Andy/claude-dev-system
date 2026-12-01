@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import commands, manifest as mf, video, web
+from . import commands, devtools, manifest as mf, video, web
 from .checks import claude_code_status, parse_ver
 from .fsio import read_json, write_json
 from .paths import FROZEN, REPO, Layout, repo_version
@@ -55,6 +55,7 @@ MCP_DESC = {  # 視窗 MCP 列的功能說明（一句話）
     "exa": "語意搜尋：用「描述想找的頁面」找，另有論文／公司索引；與 parallel 互補",
     "context7": "程式庫官方文件（寫程式查 API 現況、版本差異）",
     "deepwiki": "任何公開 GitHub repo 的自動文件，可直接問「這個 repo 的 X 怎麼運作」",
+    "grepapp": "在一百萬個以上公開 GitHub repo 裡用字串／正規表示式搜程式碼（看別人實際怎麼寫）",
     "mslearn": "微軟官方文件（Windows、PowerShell、.NET、Azure、Office）",
     "tavily": "搜尋＋去廣告的乾淨擷取；有金鑰多整站爬",
     "firecrawl": "會執行 JavaScript 的網頁抓取，動態頁面抓不到時的第三步",
@@ -65,6 +66,7 @@ TOOL_DESC = {  # 其他功能說明
     "task_check": "有背景任務時每 N 分鐘用 CronCreate 醒來檢查，全部結束就刪排程",
     "project_auto": "第一次進一個專案：沒有 CLAUDE.md 就自動立規矩（cds-project-init），沒有盤點索引就自動盤點（cds-project-audit），達門檻只問一次要不要分階段重整（cds-modularize）；小腳本資料夾不做",
     "video": "video.py：搜影片、字幕／語音辨識逐字稿、場景截圖、直播錄一段、觀看數留言、Gemini 看畫面、最高畫質下載",
+    "devtools": "markitdown：本機把 PDF／Word／Excel／PPT 轉 Markdown 再讀（省 token）；官方 LSP 外掛（Python、TypeScript）：改檔後立刻看到型別錯誤、依符號找定義，固定 token 約 0",
     "chrome": "Claude in Chrome：實際開網頁看、操作需登入網站、測自己的網站、教你操作前先核對畫面",
 }
 CHROME_EXT_ID = "fcoeoabgfenejglbffodgkkbkcdhcgfn"
@@ -165,7 +167,7 @@ def find_system_python(which=shutil.which, run=subprocess.run, exists=os.path.is
     return None, None
 
 
-BATCH_MODS = ("faster_whisper",) + tuple(video.IMPORTS)  # 開窗要查的套件：一次開一個系統 Python 查完（原本每個套件一個程序，共 2.7 秒）
+BATCH_MODS = ("faster_whisper", "markitdown") + tuple(video.IMPORTS)  # 開窗要查的套件：一次開一個系統 Python 查完（原本每個套件一個程序，共 2.7 秒）
 _BATCH_CODE = ("import importlib,json,sys\n"
                "out={}\n"
                "for m in sys.argv[1:]:\n"
@@ -631,6 +633,16 @@ def _registry_names(lay: Layout) -> set:
         return set()
 
 
+def _devtools_cfg(lay: Layout, repo: Path) -> dict:
+    for p in (lay.payload / devtools.CONFIG_REL, repo / devtools.CONFIG_REL):
+        if p.exists():
+            try:
+                return read_json(p)
+            except Exception:  # noqa: BLE001
+                return {}
+    return {}
+
+
 def read_state(lay: Layout, repo: Path = REPO, env=env_status, importer=video.default_importer, ffmpeg=video.ffmpeg_path,
                python: str | None = None) -> dict:
     """畫面的唯一真相來源。python：exe 模式傳系統 Python 路徑（None＝找不到）。"""
@@ -669,7 +681,7 @@ def read_state(lay: Layout, repo: Path = REPO, env=env_status, importer=video.de
             vcfg = {}
     with ThreadPoolExecutor(max_workers=2) as ex:
         f_env = ex.submit(lambda: env(repo, importer=importer, ffmpeg=ffmpeg, python=python) if python is not None or FROZEN else env(repo, importer=importer, ffmpeg=ffmpeg))
-        f_pkgs = ex.submit(lambda: {mod: importer(mod) for mod in video.IMPORTS})
+        f_pkgs = ex.submit(lambda: {mod: importer(mod) for mod in (*video.IMPORTS, "markitdown")})
         env_items, pkgs = f_env.result(), f_pkgs.result()
     return {
         "installed": bool(m) and bool(m.get("version")),  # 審查 RV-03：只剩「沒移掉的 MCP 名稱」的紀錄不算已安裝（按套用會重新安裝並接著移除）
@@ -684,6 +696,9 @@ def read_state(lay: Layout, repo: Path = REPO, env=env_status, importer=video.de
         "video": {"enabled": bool(m and (m.get("video") or {}).get("enabled")),
                   "packages": pkgs,
                   "download_dir": ((local.get("video") or {}).get("downloadDir") or vcfg.get("downloadDir") or "")},
+        "devtools": {"enabled": bool(m and (m.get("devtools") or {}).get("enabled")),
+                     "markitdown": pkgs.get("markitdown"),
+                     "lsp": {it["binary"]: bool(shutil.which(it["binary"])) for it in (_devtools_cfg(lay, repo).get("lsp") or [])}},
         "keys": keys,
         "usage": read_usage(lay),
         "thresholds": read_thresholds(lay) if m else dict(DEFAULT_THRESHOLDS),
@@ -791,6 +806,7 @@ class Form:
     servers: dict = field(default_factory=dict)        # name -> bool（想要開）
     env: dict = field(default_factory=dict)            # KEY -> str
     video_enabled: bool = False
+    devtools_enabled: bool = False
     keys: dict = field(default_factory=dict)           # name -> None（不變）| ""（清掉）| "值"
     key_modes: dict = field(default_factory=dict)      # name -> fallback|always
     key_notes: dict = field(default_factory=dict)      # name -> None（不變）| "帳號備註"（""＝清除）
@@ -820,6 +836,7 @@ def form_from_state(state: dict) -> Form:
     f.env = {k: (state["web"]["env_override"].get(k) or state["web"]["env"].get(k) or state["web"]["env_defaults"].get(k) or "")
              for k in state["web"]["env_defaults"]}
     f.video_enabled = state["video"]["enabled"]
+    f.devtools_enabled = (state.get("devtools") or {}).get("enabled", False)
     f.keys = {n: None for n in state["keys"]}
     f.key_modes = {n: k["mode"] for n, k in state["keys"].items() if k["mode"]}
     f.key_notes = {n: None for n in state["keys"]}
@@ -838,6 +855,7 @@ def preset(form: Form, state: dict, on: bool) -> Form:
     f.web_enabled = on
     f.servers = {n: on for n in state["web"]["servers"]}
     f.video_enabled = on
+    f.devtools_enabled = on
     f.usage_guard = on
     f.source_guard = on
     if on and state["chrome"]["default_enabled"] is not None:
@@ -849,7 +867,7 @@ def preset(form: Form, state: dict, on: bool) -> Form:
 
 @dataclass
 class Change:
-    kind: str      # install|update|web|video|keys|env|thresholds|download_dir|chrome
+    kind: str      # install|update|web|video|devtools|keys|env|thresholds|download_dir|chrome
     text: str
 
 
@@ -893,6 +911,9 @@ def diff(state: dict, form: Form) -> list[Change]:
                 ch.append(Change("env", f"{k}：{cur} → {v}"))
     if form.video_enabled != state["video"]["enabled"]:
         ch.append(Change("video", "啟用影片來源（pip 裝 yt-dlp 等）" if form.video_enabled else "關閉影片來源（取消登記，不解除安裝套件）"))
+    if form.devtools_enabled != (state.get("devtools") or {}).get("enabled", False):
+        ch.append(Change("devtools", "啟用開發工具（pip 裝 markitdown；npm 補語言伺服器、裝 LSP 外掛）" if form.devtools_enabled
+                         else "關閉開發工具（取消登記，不解除安裝）"))
     for n, v in form.keys.items():
         if v is None:
             continue
@@ -1024,10 +1045,13 @@ def apply_form(lay: Layout, python: str, state: dict, form: Form, log, repo: Pat
         if form.video_enabled != state["video"]["enabled"]:
             code, lines = commands.video_config(lay, python, off=not form.video_enabled, pip=pip)
             run(code, lines)
+        if form.devtools_enabled != (state.get("devtools") or {}).get("enabled", False):
+            code, lines = commands.devtools_config(lay, python, off=not form.devtools_enabled, pip=pip)
+            run(code, lines)
     else:
         mode = "install" if not state["installed"] else "update"
         code, lines = commands.apply(lay, python, repo=repo, force=force, mode=mode, with_web=form.web_enabled, with_video=form.video_enabled,
-                                     runner=runner, pip=pip)
+                                     runner=runner, pip=pip, with_devtools=form.devtools_enabled)
         run(code, lines)
     # 3) claude.ai 同步 skill（要在 install／update 之後：安裝器先依建議補，再寫使用者在視窗改過的值）
     if any(c.kind == "skills" for c in changes):
@@ -1339,7 +1363,7 @@ def export_profile(state: dict, form: Form, include_keys: bool = False, current_
     """開關、env、模式、門檻、下載資料夾、用量守門、Chrome 預設、金鑰帳號備註；include_keys=True 時另附金鑰明文（給搬到新裝置用，檔案要妥善保管）。
     不含環境安裝（ffmpeg、PowerShell 7、faster-whisper 是裝在系統裡的，匯入後在新裝置按安裝鈕）。"""
     d = {"claude-dev-system-profile": 1, "web_enabled": form.web_enabled, "servers": dict(form.servers), "env": dict(form.env),
-         "video_enabled": form.video_enabled, "key_modes": dict(form.key_modes), "thresholds": dict(form.thresholds),
+         "video_enabled": form.video_enabled, "devtools_enabled": form.devtools_enabled, "key_modes": dict(form.key_modes), "thresholds": dict(form.thresholds),
          "download_dir": form.download_dir, "chrome_default_enabled": form.chrome_default_enabled, "usage_guard": form.usage_guard,
          "source_guard": form.source_guard, "task_check": dict(form.task_check), "project_auto": dict(form.project_auto),
          "sub_brief": dict(form.sub_brief),
@@ -1367,7 +1391,7 @@ def import_profile(form: Form, data: dict) -> Form:
     if not isinstance(data, dict) or data.get("claude-dev-system-profile") != 1:
         raise ValueError("不是本工具的設定檔（缺 claude-dev-system-profile: 1）")
     f = copy.deepcopy(form)
-    for k in ("web_enabled", "video_enabled", "usage_guard", "source_guard", "skill_managed"):
+    for k in ("web_enabled", "video_enabled", "devtools_enabled", "usage_guard", "source_guard", "skill_managed"):
         if k in data and not isinstance(data[k], bool):
             raise ValueError(f"設定檔的 {k} 必須是 true／false")
     sm = data.get("skill_modes")
@@ -1381,7 +1405,7 @@ def import_profile(form: Form, data: dict) -> Form:
         raise _bad_profile("chrome_default_enabled", " true／false 或 null", data["chrome_default_enabled"])
     if "mem_gb" in data:
         f.mem_gb = valid_mem_gb(data["mem_gb"])
-    for k in ("web_enabled", "video_enabled", "download_dir", "chrome_default_enabled", "usage_guard", "source_guard", "skill_managed"):
+    for k in ("web_enabled", "video_enabled", "devtools_enabled", "download_dir", "chrome_default_enabled", "usage_guard", "source_guard", "skill_managed"):
         if k in data:
             setattr(f, k, data[k])
     th = data.get("thresholds")

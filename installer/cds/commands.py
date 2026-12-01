@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import HOOK_MARK, SKILL_MARKER_FILE
-from . import claudemd, manifest as mf, payload, settings_ops, video, web
+from . import claudemd, devtools, manifest as mf, payload, settings_ops, video, web
 from .checks import claude_code_status, parse_ver, settings_error
 from .fsio import LockBusy, acquire_lock, atomic_write_bytes, read_json, release_lock, sha256_bytes, sha256_file, write_json
 from .paths import REPO, Layout, installer_fingerprint, repo_version
@@ -367,8 +367,9 @@ def _sync_web(lay: Layout, old: dict, new: dict, enable: bool, runner, log: list
 
 @_locked
 def apply(lay: Layout, python: str, repo: Path = REPO, force: bool = False, mode: str = "install",
-          with_web: bool | None = None, runner=web.default_runner, with_video: bool | None = None, pip=video.default_pip) -> tuple:
-    """with_web／with_video：True 開啟、False 關閉、None 沿用已安裝的狀態。"""
+          with_web: bool | None = None, runner=web.default_runner, with_video: bool | None = None, pip=video.default_pip,
+          with_devtools: bool | None = None, dev_cmd=devtools.default_cmd, dev_which=shutil.which) -> tuple:
+    """with_web／with_video／with_devtools：True 開啟、False 關閉、None 沿用已安裝的狀態。"""
     log: list = []
     old = mf.load(lay.manifest)
     if mode == "install" and old and old.get("version"):
@@ -397,6 +398,8 @@ def apply(lay: Layout, python: str, repo: Path = REPO, force: bool = False, mode
     _sync_web(lay, old, new, enable, runner, log)
     v_enable = bool((old.get("video") or {}).get("enabled")) if with_video is None else with_video
     new["video"] = video.sync(lay, python, v_enable, pip, log)
+    d_enable = bool((old.get("devtools") or {}).get("enabled")) if with_devtools is None else with_devtools
+    new["devtools"] = devtools.sync(lay, python, d_enable, pip, dev_cmd, dev_which, log=log)
     mf.save(lay.manifest, new)
     failed = any(x.startswith(BAD) for x in log)
     log.append(f"{BAD if failed else OK} {'安裝' if mode == 'install' else '更新'}{'完成但有項目失敗（見上方 ❌）' if failed else '完成'} v{version}；安裝紀錄 {lay.manifest}")
@@ -513,6 +516,32 @@ def video_config(lay: Layout, python: str, off: bool = False, show: bool = False
         log.append(f"{WARN} 已取消登記影片來源；pip 套件未移除（可能被其他程式使用），要刪請自行 `{python} -m pip uninstall yt-dlp youtube-transcript-api`")
     failed = any(x.startswith(BAD) for x in log)
     log.append(f"{BAD if failed else OK} 影片來源{'已關閉' if off else ('安裝有誤（見上方 ❌）' if failed else '已啟用；`py -3 ~/.claude/claude-dev-system/tools/video.py setup` 可檢查')}")
+    return (1 if failed else 0), log
+
+
+@_locked
+def devtools_config(lay: Layout, python: str, off: bool = False, show: bool = False, pip=video.default_pip,
+                    cmd=devtools.default_cmd, importer=devtools.default_importer, which=shutil.which) -> tuple:
+    """`install.py devtools`：啟用（pip 裝 markitdown、裝 LSP 外掛並登記）／--off 取消登記／--show 只檢查。"""
+    m = mf.load(lay.manifest)
+    if not m:
+        return 2, ["尚未安裝（找不到 manifest），請先 `install`"]
+    if incomplete_uninstall(m):
+        return 2, [INCOMPLETE_MSG]
+    if show:
+        rec = m.get("devtools") or devtools.empty_record()
+        rows = devtools.verify_rows(lay, rec if rec.get("enabled") else {"enabled": True}, importer, cmd, which)
+        return 0, [f"{a} {b}" for a, b in rows]
+    log: list = []
+    new = copy.deepcopy(m)
+    new["devtools"] = devtools.sync(lay, python, not off, pip, cmd, which, log=log)
+    new["updatedAt"] = _dt.datetime.now().isoformat(timespec="seconds")
+    mf.save(lay.manifest, new)
+    if off:
+        log.append(f"{WARN} 已取消登記開發工具；markitdown 與 LSP 外掛未移除（可能被別處使用），要刪請自行 "
+                   f"`{python} -m pip uninstall markitdown`、`claude plugin uninstall <外掛>`")
+    failed = any(x.startswith(BAD) for x in log)
+    log.append(f"{BAD if failed else OK} 開發工具{'已關閉' if off else ('安裝有誤（見上方 ❌）' if failed else '已啟用；LSP 外掛在新對話生效')}")
     return (1 if failed else 0), log
 
 
@@ -727,7 +756,7 @@ def stale_apply(m: dict | None) -> str | None:
 
 
 def verify(lay: Layout, repo: Path | None = REPO, check_claude: bool = True, importer=video.default_importer,
-           ffmpeg=video.ffmpeg_path) -> tuple:
+           ffmpeg=video.ffmpeg_path, dev_cmd=devtools.default_cmd, dev_which=shutil.which) -> tuple:
     rows: list = []
     m = mf.load(lay.manifest)
     if not m:
@@ -790,6 +819,7 @@ def verify(lay: Layout, repo: Path | None = REPO, check_claude: bool = True, imp
     except ValueError:
         vkeys = {}
     rows.extend(video.verify_rows(lay, m.get("video") or {}, importer, vkeys, ffmpeg))
+    rows.extend(devtools.verify_rows(lay, m.get("devtools") or {}, importer, dev_cmd, dev_which))
     try:  # IN-13：只在記憶體編譯（原本寫 _verify.pyc 再刪：verify 不是唯讀，兩個同時跑或目錄唯讀時誤報）
         src = lay.payload / "hooks" / "usage_guard.py"
         compile(src.read_bytes(), str(src), "exec")
@@ -840,5 +870,6 @@ def status(lay: Layout, repo: Path = REPO) -> tuple:
         guard_line,
         f"聯網來源：{'已啟用，MCP ' + (', '.join(m['web'].get('mcpAdded', [])) or '無') if m.get('web', {}).get('enabled') else '未啟用（`install.py web` 可開）'}",
         f"影片來源：{'已啟用（' + ', '.join(m['video'].get('packages', [])) + '）' if m.get('video', {}).get('enabled') else '未啟用（`install.py video` 可開）'}",
+        f"開發工具：{'已啟用（' + ', '.join((m['devtools'].get('packages') or []) + (m['devtools'].get('plugins') or [])) + '）' if (m.get('devtools') or {}).get('enabled') else '未啟用（`install.py devtools` 可開）'}",
         f"備份 {len(m.get('backups', []))} 次，最近：{last.get('settings')}",
     ]

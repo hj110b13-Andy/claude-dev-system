@@ -20,6 +20,7 @@ description: 上網搜尋、抓整頁、查程式庫文件、GitHub repo、微�
 | 讀整頁 | `websearch.py fetch https://… [--objective "要找什麼"]` | parallel web_fetch → exa → tavily_extract → firecrawl_scrape |
 | 程式庫文件 | `websearch.py call context7 resolve-library-id '{"libraryName":"requests","query":"timeout"}'`，再 `call context7 query-docs '{…}'` | context7 |
 | GitHub repo 架構 | `websearch.py call deepwiki ask_wiki_question '{"repoName":"owner/repo","question":"…"}'` | deepwiki |
+| 真實程式碼範例（百萬個公開 repo） | `websearch.py call grepapp searchGitHub '{"query":"X-Tavily-Access-Mode","language":["Python"]}'`（字串／正規表示式，不是自然語言） | grepapp |
 | 微軟官方文件 | `websearch.py call mslearn microsoft_docs_search '{"query":"…"}'` | mslearn |
 | 不確定參數 | `websearch.py tools <伺服器>` 列出工具與參數（`*` 必填） | — |
 | 有哪些伺服器 | `websearch.py servers` | — |

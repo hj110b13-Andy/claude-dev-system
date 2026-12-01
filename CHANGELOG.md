@@ -2,6 +2,18 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.41.0（2026-12-01）
+
+使用者：「先把不用金鑰的 grep.app、markitdown、LSP 外掛接上，然後一樣用在exe裡，也把還沒用但有查到的也都記錄下來，下次不同裝置或對話也能繼續做。」
+
+- **grep.app 程式碼搜尋**：`config/web-sources.json` 加 `grepapp`（Vercel 官方、免金鑰、預設開），`websearch.py call grepapp searchGitHub '{"query":"…"}'` 搜一百萬個以上公開 GitHub repo 的真實程式碼（2026-12-01 實測工具名與結果）。web-quick、web-sources.md 2b、skill cds-websearch、設定視窗說明同步。
+- **新選用元件「開發工具」**（`installer/cds/devtools.py`＋`config/devtools.json`）：`install.py devtools [--off|--show]`、`install/update --with-devtools`、設定視窗新增勾選區（exe 同一份程式）。內容：
+  - pip 裝 `markitdown[pdf,docx,xlsx,pptx]`；core.md 加一行「讀 PDF／Word／Excel／PPT 先轉 Markdown 再分段讀」。
+  - 官方 LSP 外掛 `pyright-lsp`、`typescript-lsp`：語言伺服器不在 PATH 就 `npm install -g`；只用 VS Code 擴充功能的機器沒有官方市集（本機實測 `Plugin "pyright-lsp" not found`），先 `claude plugin marketplace add anthropics/claude-plugins-official`。`claude plugin details` 實測 Always-on ~0 tok。
+  - verify／status 列出 markitdown、語言伺服器、外掛狀態；沒 npm 或沒 claude 只給 ⚠️。manifest 記 `devtools`（純新增鍵，沒升 MANIFEST_SCHEMA）。
+- **查到但還沒接的工具**記在 `docs/tool-candidates.md`（要註冊金鑰的搜尋備援 Jina、Linkup、LangSearch、Serper、Hugging Face 等；同類替代 Ref.tools、Crawl4AI；查過不建議的 Serena、RTK、Gemini CLI、GitHub MCP，附實測來源）。README 安裝流程加第 6b 步「問：要不要啟用開發工具」。
+- 測試：`tests/test_devtools.py`（11 項：預設不動、市集補註冊、npm 補裝、重跑不重裝、沒 npm／沒 claude 只警告、外掛失敗設結束碼、verify 抓缺外掛／缺語言伺服器、子命令 show／off、payload 帶設定檔、舊 manifest 補鍵、grepapp 設定）；三處預設來源清單加 `grepapp`。
+
 ## 0.40.2（2026-12-01）
 
 使用者：「你再多方管道幫我找找有沒有更多能使用的API或MCP等各式工具……」（查資料途中發現）

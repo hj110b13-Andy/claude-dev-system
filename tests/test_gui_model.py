@@ -88,7 +88,7 @@ class ReadAndDiff(Base):
         self.assertTrue(s2["keys"]["cwa"]["present"])
         self.assertEqual(s2["thresholds"], {"fiveHour": 95.0, "sevenDay": 99.0})
         self.assertEqual(s2["video"]["download_dir"], "D:/影片")
-        self.assertEqual(set(self.servers()), {"parallel", "exa", "context7", "deepwiki", "mslearn", "firecrawl"})
+        self.assertEqual(set(self.servers()), {"parallel", "exa", "context7", "deepwiki", "grepapp", "mslearn", "firecrawl"})
         self.assertEqual(gm.diff(s2, gm.form_from_state(s2)), [], "套用後重讀狀態，表單應無差異")
         self.assertFalse(any("CWA-TEST" in x for x in self.logs), "紀錄不可含金鑰值")
 
