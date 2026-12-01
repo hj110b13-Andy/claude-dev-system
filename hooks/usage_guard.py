@@ -2038,8 +2038,14 @@ def verify_guard(payload, runner=None):
         _vg_log(f"skip 記憶體不足 {free}/{need} GB｜{cfg['command']}")
         return None
     run = runner or _vg_run
+    # 工作目錄換成檔案系統的真實寫法：Claude Code 給的 cwd 在 Windows 可能是小寫磁碟代號（c:\…），
+    # vitest 會把 c: 與 C: 當成兩份模組，全部測試報「failed to find the runner」（2026-12-01 AI-Search-Fetch 實測：同一指令 cwd 用 C: 就全過）
     try:
-        code, out = run(cfg["command"], cfg["project"], cfg["timeoutSec"])
+        project = os.path.realpath(cfg["project"])
+    except Exception:
+        project = cfg["project"]
+    try:
+        code, out = run(cfg["command"], project, cfg["timeoutSec"])
     except Exception as e:  # 逾時或跑不起來：不擋，只記
         _vg_log(f"skip {type(e).__name__}｜{cfg['command']}")
         return None

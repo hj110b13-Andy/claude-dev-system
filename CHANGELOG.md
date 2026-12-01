@@ -2,6 +2,13 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.40.1（2026-12-01）
+
+使用者（AI-Search-Fetch 對話）：「好，全域 hook 也照建議改，並推送。」
+
+- **驗證守門在 Windows 用真實路徑跑**：Claude Code 給 Stop hook 的 cwd 可能是小寫磁碟代號（`c:\…`）；AI-Search-Fetch 接上 verifyGate 後第一次觸發，vitest 把 `c:` 與 `C:` 當兩份模組，61 個測試檔全報「Vitest failed to find the runner」（同一指令 cwd 用 `C:` 就 852 過，已重現）。`verify_guard` 執行前用 `os.path.realpath` 正規化專案路徑（本機實測會把 `c:` 轉成 `C:`）。
+- 測試：`test_v028.VerifyGate.test_lowercase_drive_cwd_is_normalized`（只在 Windows；改前失敗、改後通過）。
+
 ## 0.40.0（2026-11-30）
 
 使用者：「主要成本來源還能在盡可能不失品質的情況下減少嗎?」→「好，先做第 1 項並跑評測」

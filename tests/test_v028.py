@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -94,6 +95,17 @@ class VerifyGate(unittest.TestCase):
         self.assertEqual(self.calls[0][2], 30)
         self.assertEqual(Path(self.calls[0][1]).resolve(), self.tmp.resolve())  # 在專案根跑
         self.assertIsNone(ug.verify_guard(self.payload(stop_hook_active=True), runner=self.runner(1)))
+
+    @unittest.skipUnless(sys.platform == "win32", "磁碟代號大小寫只在 Windows")
+    def test_lowercase_drive_cwd_is_normalized(self):
+        # 2026-12-01 AI-Search-Fetch：hook 給 c:\… 時 vitest 全部「failed to find the runner」，cwd 用 C:\… 就全過
+        self.cfg({"command": "x"})
+        write_transcript(self.tr, [user("修"), tool_use("Edit", "a.py"), say("好")])
+        real = str(self.tmp.resolve())
+        lower = real[0].lower() + real[1:]
+        ug.verify_guard({"cwd": lower, "transcript_path": str(self.tr)}, runner=self.runner(0))
+        self.assertEqual(self.calls[0][1], os.path.realpath(lower))
+        self.assertTrue(self.calls[0][1][0].isupper(), self.calls[0][1])
 
     def test_pass_does_not_block(self):
         self.cfg({"command": "x"})
