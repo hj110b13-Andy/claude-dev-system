@@ -2,6 +2,13 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.40.2（2026-12-01）
+
+使用者：「你再多方管道幫我找找有沒有更多能使用的API或MCP等各式工具……」（查資料途中發現）
+
+- **websearch 認得 Tavily「月額度用完」**：Tavily 免金鑰版改回 `monthly_cap_reached_bonus_eligible`（HTTP 200、isError 沒設），舊判斷只認 `daily_cap_reached`，結果沒換到 `tavily-key`／firecrawl，而是把錯誤 JSON 當搜尋結果印出（2026-12-01 實測重現）。限流判斷改認 `daily|monthly|weekly_cap_reached`。
+- 測試：`test_websearch.Chain.test_monthly_cap_text_counts_as_limit`（改前失敗、改後通過）。
+
 ## 0.40.1（2026-12-01）
 
 使用者（AI-Search-Fetch 對話）：「好，全域 hook 也照建議改，並推送。」

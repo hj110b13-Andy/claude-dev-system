@@ -43,6 +43,8 @@ class FakeServers:
             raise ws.LimitError("HTTP 429")
         if b == "down":
             raise ws.CallError("連線失敗")
+        if b == "mcap":  # 2026-12-01 實測 tavily keyless 月額度用完的回應
+            return ok_text('{"code":"monthly_cap_reached_bonus_eligible","message":"You reached the monthly keyless Tavily limit."}'), sid
         if b == "cap":
             return ok_text('{"code":"daily_cap_reached","message":"You reached the daily keyless Tavily limit."}'), sid
         return ok_text(b[3:]), sid
@@ -74,6 +76,15 @@ class Chain(unittest.TestCase):
     def test_cap_text_counts_as_limit(self):
         (name, _), fake, _ = self.run_with({"tavily": "cap", "firecrawl": "ok:F"}, order=["tavily", "firecrawl"])
         self.assertEqual(name, "firecrawl")  # tavily 沒有 -key 版就換下一家
+
+    def test_monthly_cap_text_counts_as_limit(self):
+        reg = dict(REG, **{"tavily-key": {"url": "tavily-key", "headers": {}}})
+        fake = FakeServers({"tavily": "mcap", "tavily-key": "ok:T"})
+        saved = ws._post
+        ws._post = fake
+        self.addCleanup(setattr, ws, "_post", saved)
+        name, text = ws.run_chain(reg, ["tavily"], lambda s: ws.search_args(s, "q", 3), log=lambda m: None)
+        self.assertEqual((name, text), ("tavily-key", "T"))  # 月額度用完要換金鑰版，不可把錯誤 JSON 當結果
 
     def test_other_error_skips_to_next_service_not_key(self):
         (name, _), fake, _ = self.run_with({"parallel": "down", "parallel-key": "ok:K", "exa": "ok:E"})

@@ -20,7 +20,7 @@
   共用：--max N（印出的最多字數；預設 search 10000、其他 8000）、--grep "詞1|詞2"（只印全文中含這些詞的段落）；完整結果一律存檔並印路徑
   search 會把 JSON 結果整理成每筆「標題、網址、摘錄」（每筆最多 800 字），確保每一筆都看得到
 免費優先：search／fetch 依 SEARCH_ORDER／FETCH_ORDER，每家先用免金鑰版，回限流／額度用完（HTTP 429／402／5xx，或內容含
-daily_cap_reached、rate limit 等）就改用同一家的 `-key` 版，再不行換下一家。結束碼：0 成功、2 用法錯誤、3 全部失敗。
+daily／monthly_cap_reached、rate limit 等）就改用同一家的 `-key` 版，再不行換下一家。結束碼：0 成功、2 用法錯誤、3 全部失敗。
 """
 from __future__ import annotations
 
@@ -40,8 +40,8 @@ TIMEOUT = 60
 SEARCH_ORDER = ["parallel", "exa", "tavily", "firecrawl"]
 FETCH_ORDER = ["parallel", "exa", "tavily", "firecrawl"]
 LIMIT_HTTP = {402, 429, 500, 502, 503, 504}
-# 伺服器回 200 但內容是「額度用完／限流」的說法（tavily keyless 2026-11-25 實測回 daily_cap_reached，isError 沒設）
-LIMIT_TEXT = re.compile(r"daily_cap_reached|rate.?limit|too many requests|quota (?:exceeded|reached)|credits? (?:exhausted|insufficient)"
+# 伺服器回 200 但內容是「額度用完／限流」的說法（tavily keyless 實測：2026-11-25 回 daily_cap_reached、2026-12-01 回 monthly_cap_reached_bonus_eligible，isError 都沒設）
+LIMIT_TEXT = re.compile(r"(?:daily|monthly|weekly)_cap_reached|rate.?limit|too many requests|quota (?:exceeded|reached)|credits? (?:exhausted|insufficient)"
                         r"|insufficient credits|payment required|upgrade your plan", re.I)
 KEEP_DAYS = 7  # 自己定的：存檔結果保留 7 天
 
