@@ -848,6 +848,8 @@ class VideoPartialFiles(_VideoBase):
         v.find_ffmpeg = lambda: "ffmpeg"
 
         def fake_run(cmd, **kw):
+            if cmd[-1] == "--version":  # 版本探測不是轉檔；沒擋會在目前資料夾寫出名為「--version」的檔（2026-12-02 repo 根目錄出現兩次）
+                return SimpleNamespace(returncode=1, stdout="", stderr="")
             Path(cmd[-1]).write_bytes(b"half")
             raise subprocess.CalledProcessError(1, cmd)
         with mock.patch.object(v.subprocess, "run", fake_run):

@@ -12,7 +12,7 @@
   python screen.py shot --window GalilTools --front   # 先還原並拉到最前面再截
   python screen.py click 512 300 --shot        # 點「上一張截圖」上 (512,300) 的位置，做完再截一張確認
   python screen.py click 512 300 --double / --button right / --screen（x,y 直接是螢幕座標）
-  python screen.py type "MG _XQ0" --shot       # 在目前前景視窗打字（中文可）
+  python screen.py type "MG _XQ0" --shot       # 在目前前景視窗打字（預設剪貼簿貼上，不受注音輸入法影響）
   python screen.py key enter                   # 按鍵；組合鍵 ctrl+s、alt+f4；可多個依序 key tab tab enter
   python screen.py scroll 3 --at 400,300       # 滾輪往下 3 格（負數往上）
   python screen.py focus GalilTools            # 切到該視窗
@@ -529,9 +529,10 @@ def cmd_type(a) -> int:
     _, _, _, send, _, key = _inp()
     if guard_target({"pid": fg_pid(), "title": "目前前景視窗"}):
         return 3
-    if not a.keys and not a.text.isascii():
-        # 有中文或全形字：用剪貼簿貼上，不受輸入法影響；貼完放回原本的剪貼簿文字。
-        # 2026-12-02 實測：注音輸入法開著時逐字送 Unicode，全形「：」卡在組字區跑到最後。
+    if not a.keys:
+        # 預設用剪貼簿貼上，不受輸入法影響；貼完放回原本的剪貼簿文字。
+        # 2026-12-02 實測：注音輸入法中文模式時逐字送 Unicode，全形「：」卡在組字區跑到最後；
+        # 連英數也會被吃——GalilTools 打 IHC=>-3 只收到 IHC=>（「-」「3」是注音的ㄦ與三聲）。
         old = clipboard()
         clipboard(a.text)
         send([key(0x11), key(0x56), key(0x56, flags=0x0002), key(0x11, flags=0x0002)])  # ctrl+v
@@ -620,9 +621,9 @@ def main(argv=None) -> int:
     p.add_argument("clicks", type=int)
     p.add_argument("--at", help="先把滑鼠移到 x,y（截圖座標）")
     p.add_argument("--screen", action="store_true")
-    p = act("type", cmd_type, "在目前前景視窗輸入文字（有中文自動改用剪貼簿貼上）")
+    p = act("type", cmd_type, "在目前前景視窗輸入文字（預設剪貼簿貼上，不受輸入法影響）")
     p.add_argument("text")
-    p.add_argument("--keys", action="store_true", help="中文也逐字送，不用剪貼簿")
+    p.add_argument("--keys", action="store_true", help="逐字送鍵（不能貼上的欄位才用；注音中文模式會吃掉 - 3 4 6 7 等字）")
     act("key", cmd_key, "按鍵或組合鍵，如 enter、ctrl+s、alt+f4（可多個依序）").add_argument("keys", nargs="+")
     act("focus", cmd_focus, "把視窗切到最前面").add_argument("window")
     p = act("open", cmd_open, "開檔案、資料夾、網址、程式（可帶參數）")
