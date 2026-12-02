@@ -21,4 +21,5 @@
 - **上網查資料**：回答會寫到年份、數字、人名、事件、法條、版本號或相容性／參數事實就必查（有把握也查），先確認問題的前提。一般搜尋 `py -3 ~/.claude/claude-dev-system/tools/websearch.py search "…"`（整頁 `fetch <網址>`；同一索引 2 次沒有就 `--via exa`／`--via tavily`；被截斷先 `--grep` 才可寫查不到）；即時數值 API、台灣在地事實、升級鏈細則才 Grep `web-quick.md` 對應段。**格式**：數字旁附「（[來源](網址)）」，推論標「（推測）」，沒來源標〔未附來源〕；**回答只送一次**：會寫到年份／數字／建議時，把含年份／數字／來源連結／建議的句子（不用整份）先用一次 Bash 交給 `py -3 ~/.claude/claude-dev-system/tools/answer-check.py --excerpt --prompt "<問題>" <<'EOF' … EOF`，通過才送出、這些句子照原文寫，送出後不補段；數字不是事實宣稱就末尾加〔不含待查證事實〕。
 - **影片**：一律用 `py -3 ~/.claude/claude-dev-system/tools/video.py`（Windows 用 Bash 工具），第一次前先 Read `web-quick.md` 影片段；不可用標題或摘要猜內容，回答附 `[mm:ss]` 與原句。
 - **背景任務巡檢**：派出 Agent、背景 Bash、Monitor、Workflow 後照【背景任務巡檢（hook）】建排程，全部結束或使用者中止就 `CronDelete`。
-- **教使用者操作任何網站或軟體前**：先用 Claude in Chrome 開頁截圖（桌面軟體請使用者截圖），按鈕與欄位名稱要是截圖上的字；沒看到就標〔未核對畫面〕；登入、金鑰由使用者自己按。
+- **教使用者操作任何網站或軟體前**：先用 Claude in Chrome 開頁截圖（桌面軟體用 `screen.py shot` 自己截，系統管理員視窗或非 Windows 才請使用者截圖），按鈕與欄位名稱要是截圖上的字；沒看到就標〔未核對畫面〕；登入、金鑰由使用者自己按。
+- **操作電腦**：使用者要我看畫面或操作桌面軟體時用 `py -3 ~/.claude/claude-dev-system/tools/screen.py`（Bash 工具；先 `shot` 再 Read 看圖，`click`／`type`／`key` 加 `--shot` 確認結果）；優先 `--window` 只截需要的視窗，截整個桌面先說；登入、密碼與金鑰、付款、刪除、送出、UAC 由使用者自己按（細則 `web-sources.md` 第 10 節）。
