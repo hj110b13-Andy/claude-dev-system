@@ -116,6 +116,9 @@ def fix_tables(txt: str) -> str:
 
 
 def normalize_figs(txt: str) -> str:
+    # Gemini 有時照抄原文寫成 [[Figure 2]]／[[Figure2]]（Infineon 轉文字後「Figure2」黏在一起）→ 統一成 [[FIG 2]]，
+    # 否則標記原樣印在頁面上、圖只能退回依小節放（2026-12-07 TLE4964 實測 20 個）
+    txt = re.sub(r"\[\[\s*(?:FIGURE|Figure|Fig\.?|FIG|圖)\s*(" + FIG_ID + r"|P\d+-\d+)\s*\]\]", r"[[FIG \1]]", txt)
     txt = re.sub(r"^(?:#{1,6}\s*|\*\*)圖\s*(" + FIG_ID + r")[:：][^\n]*\n+(?:```.*?```\n?)?", r"[[FIG \1]]\n", txt, flags=re.S | re.M)
     return re.sub(r"^>\s*說明[:：]\s*[（(]?略過圖\s*(" + FIG_ID + r")[^\n]*$", r"[[FIG \1]]", txt, flags=re.M)
 
@@ -189,7 +192,8 @@ def relevel(html: str, toc: list, dot0: bool = True) -> str:
 def fig_html(d: Doc, f: dict, trans: dict) -> str:
     t = trans.get(f["id"], {}).get("title") or f["title"]
     w = min(100.0, (f["rect"][2] - f["rect"][0]) / float(d.cfg.get("content_width", 488)) * 100)
-    return (f'<div class="fig"><div class="cap"><span class="num">圖 {f["id"]}：</span>{H.escape(t)}</div>'
+    num = "" if f.get("uncaptioned") else f'<span class="num">圖 {f["id"]}：</span>'  # 原書沒有圖號的圖只放標題
+    return (f'<div class="fig"><div class="cap">{num}{H.escape(t)}</div>'
             f'<img src="figs/fig_{f["id"]}.png" style="width:{w:.1f}%"></div>')
 
 

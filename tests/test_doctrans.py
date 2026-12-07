@@ -9,6 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 from doctrans_lib import check, common, figures, makepdf  # noqa: E402
 
 
+def pad(lines: list, n: int = 10) -> list:
+    """每行後面補 n 行內文：真實規格書的章之間都有內文（章距太密會被當成編號清單，見 Vendors3.test_dense_numbered_list_not_chapters）。"""
+    return [x for l in lines for x in [l] + ["body text"] * n]
+
+
 class Vendors(unittest.TestCase):
     """使用者：「幫我支援 TI、ST 這類其他廠牌的規格書格式。」——2026-12-07 用 LM317、TPS54331（TI）、STM32F103C8、LD1117（ST）實測的格式。"""
 
@@ -18,17 +23,17 @@ class Vendors(unittest.TestCase):
                  "2 Submit Document Feedback Copyright © 2025 Texas Instruments Incorporated", "6 Specifications",
                  "4 Submit Document Feedback Copyright © 2025 Texas Instruments Incorporated", "7 Detailed Description",
                  "8 Application and Implementation", "9 Device and Documentation Support"]
-        nums = [h[1] for h in common.chapter_heads(lines)]
+        nums = [h[1] for h in common.chapter_heads(pad(lines))]
         self.assertEqual(nums, [2, 4, 5, 6, 7, 8, 9])
 
     def test_st_chapters_ignore_mhz_and_pin_labels(self):
         lines = ["1 Introduction . . . . . 9", "1 Introduction", "2 Description", "8 MHz", "3 Pinouts and pin description",
                  "32 PA11", "4 Memory mapping", "5 Electrical characteristics", "24 MHz, one wait state"]
-        self.assertEqual([h[1] for h in common.chapter_heads(lines)], [1, 2, 3, 4, 5])
+        self.assertEqual([h[1] for h in common.chapter_heads(pad(lines))], [1, 2, 3, 4, 5])
 
     def test_microchip_dot0_style_kept(self):
-        heads = common.chapter_heads(["1.0 INTRODUCTION", "2.0 PIN DESCRIPTION", "3.0 FUNCTIONAL DESCRIPTION"])
-        self.assertTrue(all(h[3] for h in heads))
+        heads = common.chapter_heads(pad(["1.0 INTRODUCTION", "2.0 PIN DESCRIPTION", "3.0 FUNCTIONAL DESCRIPTION"]))
+        self.assertTrue(heads and all(h[3] for h in heads))
 
     def test_captions_and_noise(self):
         for s, fid in (("FIGURE 3-1: TYPICAL", "3-1"), ("Figure 7-1. Functional Block Diagram", "7-1"), ("Figure 12. Clock tree", "12"), ("Figure 5: x", "5")):
@@ -72,7 +77,7 @@ class VendorsAdiNxp(unittest.TestCase):
 
     def test_nxp_formats(self):
         self.assertEqual(common.CAP_FIG.match("Fig 1. Block diagram of PCA9685").group(1), "1")
-        heads = common.chapter_heads(["1. General description", "2. Features and benefits", "3. Applications"])
+        heads = common.chapter_heads(pad(["1. General description", "2. Features and benefits", "3. Applications"]))
         self.assertEqual([h[1] for h in heads], [1, 2, 3])
         self.assertFalse(any(h[3] for h in heads))  # 「1.」不是 Microchip 的「1.0」
         import re
@@ -86,6 +91,92 @@ class VendorsAdiNxp(unittest.TestCase):
         noise = common.detect_noise(lines, "PCA9685", 52)
         self.assertIn("NXP Semiconductors", noise)
         self.assertNotIn("Reserved", noise)
+
+
+class Vendors3(unittest.TestCase):
+    """使用者：「也幫我支援 Infineon、Renesas 的規格書格式」——2026-12-07 用 Infineon TLE4964-2K、Renesas RL78/I1D、
+    Renesas（Intersil）ISL29125 實測。"""
+
+    def test_captions_infineon_renesas_and_false_hits(self):
+        self.assertEqual(common.CAP_FIG.match("Figure 2\nPin configuration and center of sensitive area").group(1), "2")  # Infineon 沒標點、分兩行
+        self.assertEqual(common.CAP_TAB.match("Table 2\nPin description PG-SC59-3-5").group(1), "2")
+        m = common.CAP_FIG.match("Figure 1 - 1 Part Number, Memory Size, and Package of RL78/I1D")  # Renesas 號碼中間有空白
+        self.assertEqual(common.cap_id(m.group(1)), "1-1")
+        self.assertEqual(m.group(2), "Part Number, Memory Size, and Package of RL78/I1D")
+        for s in ("Figure 8-1  shows a reset circuit", "Figure 7-1 shows", "Figure 5", "Figure 5\nFigure 7"):
+            self.assertIsNone(common.CAP_FIG.match(s), s)  # KSZ 左右對齊內文、ADI 換行後的交互參照
+
+    def test_footers(self):
+        import re
+        for s in ("Data Sheet 7 Revision 1.2, 2019-12-20", "R01DS0244EJ0241 Rev. 2.41 Page 36 of 103", "Page 36 of 103", "FN8424.2"):
+            self.assertTrue(re.search(common.NOISE_DEFAULT, s), s)
+        self.assertFalse(re.search(common.NOISE_DEFAULT, "Revision 1.2 2019-12-20 Updated text and figure in Chapter2.6"))
+
+    def test_footer_merged_into_table_row_and_orphan_separator(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "source").mkdir()
+            src = ["intro", "| Data Sheet | | 7 | | Revision 1.2, 2019-12-20 |", "| --- | --- | --- | --- | --- |",
+                   "| RL78/I1D | | 2. ELECTRICAL SPECIFICATIONS |", "| --- | --- | --- |", "| 2.5 Peripheral Functions | | |",
+                   "| a | b |", "| --- | --- |", "| 1 | 2 |"]
+            (root / "source" / "source_en.md").write_text("\n".join(src), encoding="utf-8")
+            cfg = {"pdf": "x.pdf", "title": "RL78/I1D", "noise_lines": ["RL78/I1D 2. ELECTRICAL SPECIFICATIONS"],
+                   "regions": [{"start": 1, "end": 99, "name": "a", "kind": "deep"}]}
+            (root / "doctrans.json").write_text(json.dumps(cfg), encoding="utf-8")
+            text = common.Doc(root).build_chunks()[0]["text"]
+        self.assertEqual(text.splitlines(), ["intro", "| 2.5 Peripheral Functions | | |", "| a | b |", "| --- | --- |", "| 1 | 2 |"])
+
+    def test_chapter_name_headers(self):
+        heads = [(10, 1, "Product description", False), (40, 2, "Functional description", False), (90, None, "SPECIFICATIONS", False)]
+        lines = ["2 Functional description", "Functional description", "Functional description", "SPECIFICATIONS", "SPECIFICATIONS",
+                 "| TLE4964-2K | | Product description |", "| TLE4964-2K | Product description |"]
+        noise = common.detect_noise(lines, "TLE4964-2K", 27, heads)
+        self.assertIn("Functional description", noise)  # Infineon 每頁頁首的章名
+        self.assertIn("TLE4964-2K Product description", noise)  # 「型號＋章名」併進表格列（Renesas「RL78/I1D 2. …」同理）
+        self.assertNotIn("2 Functional description", noise)  # 真正的章標題
+        self.assertNotIn("SPECIFICATIONS", noise)  # ADI 沒編號的章標題本身
+
+    def test_dense_numbered_list_not_chapters_and_lists_of_figures_skipped(self):
+        # Intersil 封裝圖附註「1 Dimensions are in millimeters.」…「6 …」連續 6 行，曾被當成 6 章
+        notes = ["1 Dimensions are in millimeters.", "2 Dimensioning and tolerancing conform to ASME", "3 Unless otherwise specified",
+                 "4 Dimension applies to the metallized terminal", "5 Tiebar shown is a non-functional feature", "6 The configuration of pin"]
+        self.assertEqual(common.chapter_heads(["cover"] * 200 + notes), [])
+        self.assertTrue(common.SKIP_OUTLINE.search("List of tables") and common.SKIP_OUTLINE.search("List of figures"))
+
+    def test_uncaptioned_figure_markers_follow_titles_in_order(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "source").mkdir()
+            (root / "figs").mkdir()
+            src = ["Interrupt Request Input Timing", "tINTL", "Simplified SPI (CSI) mode connection diagram", "x",
+                   "Simplified SPI (CSI) mode connection diagram", "(Slave Transmission)", "y"]
+            (root / "source" / "source_en.md").write_text("\n".join(src), encoding="utf-8")
+            figs = [{"id": "P36-1", "uncaptioned": True, "title": "Interrupt Request Input Timing"},
+                    {"id": "P44-1", "uncaptioned": True, "title": "Simplified SPI (CSI) mode connection diagram"},
+                    {"id": "P46-1", "uncaptioned": True, "title": "Simplified SPI (CSI) mode connection diagram (Slave Transmission)"},
+                    {"id": "3", "title": "Captioned"}]
+            (root / "figs" / "figs.json").write_text(json.dumps(figs), encoding="utf-8")
+            (root / "doctrans.json").write_text(json.dumps({"pdf": "x.pdf", "regions": [{"start": 1, "end": 99, "name": "a", "kind": "deep"}]}), encoding="utf-8")
+            d = common.Doc(root)
+            lines = d.source_lines()
+            self.assertEqual(len(lines), len(src))  # 不新增行，regions 行號不位移
+            self.assertEqual(lines[0], "Interrupt Request Input Timing\n[[FIG P36-1]]")
+            self.assertEqual(lines[2].splitlines()[1], "[[FIG P44-1]]")
+            self.assertEqual(lines[4].splitlines()[1], "[[FIG P46-1]]")  # 兩行的標題對第一行、同名標題依序
+            self.assertNotIn("[[FIG 3]]", "\n".join(lines))  # 有圖說的圖照舊由 Gemini 輸出標記
+            html = makepdf.fig_html(d, {"id": "P36-1", "uncaptioned": True, "title": "中斷時序", "rect": [0, 0, 100, 50]}, {})
+            self.assertNotIn("圖 P36-1", html)
+        # Gemini 照抄原文「Figure2」寫成 [[Figure2]]／[[Figure 2]] → 統一成標準標記
+        self.assertEqual(makepdf.normalize_figs("[[Figure2]]\n[[Figure 3-1]]\n[[FIG P36-1]]"), "[[FIG 2]]\n[[FIG 3-1]]\n[[FIG P36-1]]")
+
+    def test_heading_needs_bold_or_bigger(self):
+        # Infineon 圖裡的尺寸「1.32 Pin 1」、表格儲存格「3.0 V ~ 32 V」「2.0 Mbps」是內文字級的細字，不是小節
+        blk = lambda t, bold, size=11.0: {"text": t, "size": size, "bold": bold, "rot": False, "rect": (0, 0, 100, 10)}  # noqa: E731
+        self.assertIsNone(figures._heading(blk("1.32\nPin 1", False, 10.6), 11.0))
+        self.assertIsNone(figures._heading(blk("2.0\nMbps", False, 8.0), 8.0))
+        self.assertIsNone(figures._heading(blk("1.5\n±0.1", True), 11.0))
+        self.assertEqual(figures._heading(blk("2.2\nPin configuration (top view)", True), 11.0).group(1), "2.2")
+        self.assertEqual(figures._heading(blk("3.4.5 802.1P PRIORITY", True), 11.0).group(1), "3.4.5")
 
 
 class FixTables(unittest.TestCase):
@@ -147,8 +238,8 @@ class Regions(unittest.TestCase):
     def test_auto_regions_chapters_and_kind(self):
         # 章號要依序遞增（最多跳一章）才算章——0.44.0 起為了排除 TI／ST 內文的「8 MHz」「1 ADJUST」
         lines = ["COVER", "1.0 Introduction ........ 4", "1.0 INTRODUCTION", "x", "2.0 REGISTER DESCRIPTIONS", "y", "3.0 RESET CIRCUIT"]
-        r = common.auto_regions(lines)
-        self.assertEqual([(x["start"], x["kind"]) for x in r], [(1, "deep"), (3, "deep"), (5, "table"), (7, "deep")])
+        r = common.auto_regions(pad(lines))
+        self.assertEqual([(x["start"], x["kind"]) for x in r], [(1, "deep"), (23, "deep"), (45, "table"), (67, "deep")])
 
 
 class CheckCells(unittest.TestCase):

@@ -29,8 +29,18 @@ TABLE_HINT = re.compile(r"REGISTER|ELECTRICAL|TIMING|PACKAG|OPERATING|CHARACTERI
 # 圖表編號：Microchip「3-1」、TI「7-1」、ST／ADI／NXP「12」。
 # 圖說：「FIGURE 3-1:」「Figure 7-1.」「Figure 12.」、NXP「Fig 1.」；表名：「TABLE 3-1:」「Table 6-1.」「Table 5.」
 FIG_ID = r"\d+(?:-\d+)?"
-CAP_FIG = re.compile(r"^(?:FIGURE|Figure|Fig\.?)\s+(" + FIG_ID + r")\s*[.:]\s*(.*)", re.S)
-CAP_TAB = re.compile(r"^(?:TABLE|Table)\s+(" + FIG_ID + r")\s*[.:]\s*(.*)", re.S)
+# 圖號後面要接「. :」，或換行且下一行是標題（Infineon「Figure 2」與標題分兩行、沒有標點）；
+# Renesas「Figure 1 - 1 Part Number…」號碼中間有空白、後面只有一個空白（用時要去掉空白：cap_id）。
+# 不算圖說（2026-12-07 實測）：內文「Figure 7-1 shows…」；左右對齊的內文有兩個空白（KSZ「Figure 8-1  shows」），不能用空白數判斷；
+# ADI 雙欄內文換行後單獨一行的交互參照「Figure 5」「Figure 5↵Figure 7」（下一行沒有標題或又是 Figure）。
+_CAP_NUM = (r"(\d+ - \d+(?= )|" + FIG_ID + r"(?=\s*[.:]|[ \t]*\n(?!\s*(?:FIGURE|Figure|Fig\b|TABLE|Table))\s*\S))"
+            r"\s*[.:]?\s*(.*)")
+CAP_FIG = re.compile(r"^(?:FIGURE|Figure|Fig\.?)\s+" + _CAP_NUM, re.S)
+CAP_TAB = re.compile(r"^(?:TABLE|Table)\s+" + _CAP_NUM, re.S)
+
+
+def cap_id(s: str) -> str:
+    return re.sub(r"\s+", "", s)
 DOT_LEADER = re.compile(r"\.\s?\.\s?\.")  # 目錄行的點線
 # 章：Microchip「3.0 FUNCTIONAL DESCRIPTION」、TI「6 Specifications」、ST「5  Electrical characteristics」、NXP「1. General description」
 # ADI 的章沒有編號（「SPECIFICATIONS」），靠 PDF 書籤（outline_heads）
@@ -38,7 +48,9 @@ CHAPTER = re.compile(r"^(\d{1,2})(\.0|\.)?\s+([A-Z][A-Za-z][^|]{1,70})$")
 # 各廠牌頁首頁尾（另有 detect_noise 依重複次數自動找）
 NOISE_DEFAULT = (r"^(\?|©)\s*20\d\d.*page \d+\s*$|^(Product Folder Links|Submit Document Feedback)\b|^www\.\w+\.com\b|"
                  r"^Copyright ©|\b(DS|DocID)\d+ Rev \d+|^\d+/\d+$|^DS\d+[A-Z]?-page \d+|"
-                 r"Rev\. ?\w+ \| Page \d+ of \d+|\bRev\. \d+ — .*\b\d+ of \d+$|subject to legal disclaimers|^© NXP")
+                 r"Rev\. ?\w+ \| Page \d+ of \d+|\bRev\. \d+ — .*\b\d+ of \d+$|subject to legal disclaimers|^© NXP|"
+                 # Infineon「Data Sheet 7 Revision 1.2, 2019-12-20」、Renesas「R01DS0244EJ0241 Rev. 2.41 Page 36 of 103」、Intersil「FN8424.2」
+                 r"^Data ?Sheet \d+ Revision [\d.]+|\bR\d{2}DS\d{4}EJ\d{4}\b|^Page \d+ of \d+$|^FN\d{4}\.\d+$")
 
 
 class Doc:
@@ -64,16 +76,49 @@ class Doc:
 
     def is_noise(self, line: str) -> bool:
         s = line.strip()
+        if s.startswith("|"):  # markitdown 常把頁首頁尾併成表格的一列（Infineon、Renesas、Intersil）→ 只看有字的格
+            s = " ".join(c.strip() for c in s.strip("|").split("|") if c.strip())
         return bool(s) and (s in set(self.cfg.get("noise_lines") or []) or s == self.cfg.get("title")
                             or re.search(self.cfg.get("noise_regex") or NOISE_DEFAULT, s) is not None)
 
+    def source_lines(self) -> list[str]:
+        """原文各行；沒有圖說的圖（Renesas 時序圖）在它的標題行後面插入 [[FIG P36-1]] 標記，譯文才放得回原位。"""
+        lines = self.src.read_text(encoding="utf-8").splitlines()
+        fj = self.figs / "figs.json"
+        if not fj.exists():
+            return lines
+        figs = [f for f in json.loads(fj.read_text(encoding="utf-8")) if f.get("uncaptioned") and f.get("title")]
+        pos, extra = 0, {}
+        # 只比英數字：PDF 把上下標拆開（「I 2 C」對原文「I2C」）、項目符號「•20-pin」少空白；
+        # 標題常被 markitdown 放進表格列（「| 3.1 | 20-pin package |」）→ 先攤平（2026-12-07 RL78 53 張只對到 30 張）
+        def key(s: str) -> str:
+            return re.sub(r"[^a-z0-9]", "", s.lower())
+        keys = [key(l) for l in lines]
+        for f in figs:  # 依頁序；同名標題（「Simplified SPI … diagram」出現 8 次）依序對下一個
+            t = key(f["title"])
+            # 兩行的標題（「Simplified SPI … diagram」＋「(Slave Transmission …)」）轉文字後分兩行 → 對第一行
+            hit = next((i for i in range(pos, len(lines)) if keys[i] and (keys[i] == t or (len(keys[i]) >= 12 and t.startswith(keys[i])))), None)
+            if hit is not None:
+                pos = hit + 1
+                while hit + 1 < len(lines) and lines[hit].lstrip().startswith("|") and lines[hit + 1].lstrip().startswith("|"):
+                    hit += 1  # 標題在表格裡：標記放到表格結束後，不切斷表格
+                extra.setdefault(hit, []).append(f"[[FIG {f['id']}]]")
+        # 標記併在標題那一行（不新增行），regions 的行號才不會位移
+        return [l + "".join("\n" + x for x in extra.get(i, [])) for i, l in enumerate(lines)]
+
     def build_chunks(self) -> list[dict]:
         """依 regions 切段；每段超過上限就在小節標題處切開。頁首頁尾（noise）先濾掉。"""
-        lines = self.src.read_text(encoding="utf-8").splitlines()
+        lines = self.source_lines()
         head = re.compile(r"^(\d+\.\d+(\.\d+)*|\d+\.0|(TABLE|Table|FIGURE|Figure) " + FIG_ID + r")\s")
         out = []
         for r in self.cfg["regions"]:
             seg = [l for l in lines[r["start"] - 1:min(r["end"], len(lines))] if not self.is_noise(l)]
+            # 頁首被當成表頭列濾掉後，留下的「| --- |」分隔列會讓後面的列變成沒有表頭的壞表格 → 一起拿掉
+            kept: list[str] = []
+            for l in seg:  # 看「已保留的」上一行：連續兩個頁首表格時第二個分隔列也要拿掉
+                if not (re.fullmatch(r"\|(\s*:?-{3,}:?\s*\|)+", l.strip()) and not (kept and kept[-1].strip().startswith("|"))):
+                    kept.append(l)
+            seg = kept
             lim = 14000 if r["kind"] == "deep" else 22000
             buf, size, part = [], 0, 1
             for l in seg:
@@ -82,7 +127,7 @@ class Doc:
                     buf, size, part = [], 0, part + 1
                 buf.append(l)
                 size += len(l) + 1
-            if buf:
+            if buf and "".join(buf).strip():  # 濾掉頁首頁尾後只剩空行的尾段不另成一段（不然會白白呼叫一次 API）
                 out.append({"region": r["name"], "kind": r["kind"], "part": part, "text": "\n".join(buf)})
         for i, c in enumerate(out, 1):
             c["id"] = f"{i:03d}"
@@ -114,11 +159,16 @@ def chapter_heads(src_lines: list[str]) -> list[tuple[int, int, str, bool]]:
         chain_from[i] = [cand[i]] + max(nxt, key=score, default=[])
         if score(chain_from[i]) > score(best) or (score(chain_from[i]) == score(best) and best and cand[i][1] < best[0][1]):
             best = chain_from[i]
-    return best if len(best) >= 3 else []
+    if len(best) < 3:
+        return []
+    # 章之間平均不到 8 行＝編號清單，不是章（Intersil 封裝圖附註「1 Dimensions are in millimeters.」…「6 …」，2026-12-07 ISL29125）
+    if (best[-1][0] - best[0][0]) / (len(best) - 1) < 8:
+        return []
+    return best
 
 
-# 書籤裡不是章的項目：目錄（NXP 放在最後「22. Contents」）、單張表或圖（ST「Table 1. Device summary」）
-SKIP_OUTLINE = re.compile(r"^(\d{1,2}\.?\s+)?(table of contents|contents)\s*$|^(table|figure|fig\.?)\s+\d", re.I)
+# 書籤裡不是章的項目：目錄（NXP 放在最後「22. Contents」；Infineon「List of tables／figures」）、單張表或圖（ST「Table 1. Device summary」）
+SKIP_OUTLINE = re.compile(r"^(\d{1,2}\.?\s+)?(table of contents|contents|list of tables|list of figures)\s*$|^(table|figure|fig\.?)\s+\d", re.I)
 
 
 def outline_heads(toc: list, src_lines: list[str]) -> list[tuple[int, int | None, str, bool]]:
@@ -166,11 +216,26 @@ def auto_regions(src_lines: list[str], toc: list | None = None) -> list[dict]:
     return regions
 
 
-def detect_noise(src_lines: list[str], title: str, pages: int) -> list[str]:
+def detect_noise(src_lines: list[str], title: str, pages: int, heads: list | None = None) -> list[str]:
     """頁首頁尾：重複出現（≥ 頁數的 15%，至少 4 次）且含型號、網址、文件編號或頁碼的短行。
-    只看這些特徵，不會把「Reserved」「Symbol」這類重複的內文當成雜訊。"""
+    只看這些特徵，不會把「Reserved」「Symbol」這類重複的內文當成雜訊。
+    heads（有編號的章）：每頁頁首印「章名」（Infineon「Functional description」）或「型號 章號. 章名」（Renesas「RL78/I1D 2. ELECTRICAL
+    SPECIFICATIONS」）只出現在該章的頁，次數不夠多 → 出現 2 次以上就算（真正的章標題帶章號、前面沒有型號，不受影響）。"""
     from collections import Counter
+    def flat(l: str) -> str:  # 表格列（markitdown 把頁首併進表格）只看有字的格
+        l = l.strip()
+        return " ".join(x.strip() for x in l.strip("|").split("|") if x.strip()) if l.startswith("|") else l
     c = Counter(l.strip() for l in src_lines if 2 < len(l.strip()) < 120 and not l.strip().startswith("|"))
+    tc = Counter(flat(l) for l in src_lines if l.strip().startswith("|") and 2 < len(flat(l)) < 120)
+    hdr = set()
+    for _, num, t, dot0 in heads or []:
+        if num is None:
+            continue  # ADI 的章沒編號：章標題本身就是「SPECIFICATIONS」，不能當頁首刪
+        for form in (t, f"{num}{'.0' if dot0 else '.'} {t}", f"{num} {t}"):
+            hdr |= {form.lower(), f"{title} {form}".lower()}
+    for s, n in list(c.items()) + list(tc.items()):
+        if n >= 2 and s.lower() in hdr and not re.match(r"^\d", s):
+            hdr.add("@" + s)
     key = re.escape(re.split(r"[ ,/]", title)[0]) if title else "^$"
     out = []
     for s, n in c.items():
@@ -178,6 +243,7 @@ def detect_noise(src_lines: list[str], title: str, pages: int) -> list[str]:
             out.append(s)
         elif n >= max(6, int(pages * 0.6)) and len(s) < 80:
             out.append(s)  # 六成以上的頁都有的短行＝頁首（NXP「NXP Semiconductors」「16-channel, 12-bit PWM … controller」）
+    out += [h[1:] for h in hdr if h.startswith("@") and h[1:] not in out]
     return sorted(out)
 
 

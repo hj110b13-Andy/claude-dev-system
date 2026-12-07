@@ -11,7 +11,7 @@ import re
 import time
 from pathlib import Path
 
-from .common import CAP_FIG as CAP, CAP_TAB, CHAPTER, DOT_LEADER, NOISE_DEFAULT, Doc, call_chain, load_key
+from .common import CAP_FIG as CAP, CAP_TAB, CHAPTER, DOT_LEADER, NOISE_DEFAULT, Doc, call_chain, cap_id, load_key
 
 # 小節標題「3.1.2 Xxx」；1～9 開頭（圖裡的「0.1 µF」不算，2026-12-07 LM317 8-23）。
 # 不可要求後面接英文字：Microchip「3.4.5 802.1P PRIORITY」後面是數字（改嚴後 KSZ 6 張圖找錯小節）
@@ -43,14 +43,20 @@ def section_of(doc, page_no: int, y: float, body: float = 0.0, chapters: set | N
             if pn == page_no and b["rect"][1] >= y:
                 continue
             s = b["text"].strip()
-            if len(s) >= 120:
-                continue
-            if (m := HEAD.match(s)):
-                return m.group(1)
-            if ((m := CHAPTER.match(re.sub(r"\s+", " ", s))) and b["size"] >= body - 0.1 and not b.get("rot")
-                    and (chapters is None or int(m.group(1)) in chapters)):
-                return m.group(1) + (".0" if m.group(2) else "")
+            if len(s) >= 120 or re.search(NOISE_DEFAULT, " ".join(s.split())):
+                continue  # 上一頁的頁尾（Intersil「5 FN8424.2 …」）不是章
+            if (m := _heading(b, body)) and (m.re is HEAD or chapters is None or int(m.group(1)) in chapters):
+                return m.group(1) if m.re is HEAD else m.group(1) + (".0" if m.group(2) else "")
     return ""
+
+
+def _heading(b: dict, body: float):
+    """小節「3.1.2 標題」或章「3 Title」標題 → match，不是就 None。要粗體或字比內文大、有英文字、不是直排：
+    Infineon 圖裡的尺寸「1.32 Pin 1」「1.5 ±0.1」、Infineon／Renesas 表格儲存格「3.0 V ~ 32 V」「2.0 Mbps」都是內文字級的細字（2026-12-07）。"""
+    s = b["text"].strip()
+    if b.get("rot") or b["size"] < body - 0.6 or not (b.get("bold") or b["size"] > body + 0.5) or not re.search(r"[A-Za-z]{2,}", s):
+        return None
+    return HEAD.match(s) or (CHAPTER.match(" ".join(s.split())) if b["size"] >= body - 0.1 else None)
 
 
 def body_font_size(pdf) -> float:
@@ -71,18 +77,21 @@ def _blocks(page) -> list[dict]:
         sp = [s for ln in b.get("lines", []) for s in ln["spans"] if s["text"].strip()]
         if sp:
             rot = any(abs(ln["dir"][0] - 1) > 0.01 for ln in b.get("lines", []))
-            out.append({"rect": b["bbox"], "text": " ".join(s["text"].strip() for s in sp), "size": max(s["size"] for s in sp), "rot": rot})
+            # 行與行用換行接：Infineon 圖說「Figure 2」與標題是不同行、沒有標點，用空白接會跟內文「Figure 2 shows…」分不出來
+            text = "\n".join(t for ln in b.get("lines", []) if (t := " ".join(s["text"].strip() for s in ln["spans"] if s["text"].strip())))
+            out.append({"rect": b["bbox"], "text": text, "size": max(s["size"] for s in sp), "rot": rot,
+                        "bold": all(s["flags"] & 16 or "bold" in s["font"].lower() for s in sp)})
     return out
 
 
 def _is_body(b: dict, body: float, W: float = 612.0) -> bool:
     """圖的邊界：內文段落（字級≈內文、夠寬或夠長）、標題、章標題、圖說、表名、頁首頁尾；圖裡的標籤不算。"""
     s = b["text"].strip()
-    if CAP.match(s) or CAP_TAB.match(s) or re.search(NOISE_DEFAULT, s):
+    if CAP.match(s) or CAP_TAB.match(s) or re.search(NOISE_DEFAULT, " ".join(s.split())):
         return True
     if b["size"] < body - 0.6 or b.get("rot"):  # 圖裡的小字、直排字（ST「8 MHz HSI RC」、Microchip 直排「FIFO, FLOW CONTROL…」）
         return False
-    if HEAD.match(s) or CHAPTER.match(s):
+    if _heading(b, body):
         return True
     # 段落要夠寬或夠長；圖裡的長標籤（「10/100 Ethernet Media Dependent Interface」）通常很窄
     return len(s) >= 80 or (len(s) >= 40 and (b["rect"][2] - b["rect"][0]) > W * 0.35)
@@ -99,29 +108,51 @@ def find_region(page, cap_rect, side: str = "above", body: float = 9.0):
     # 不能只看圖說寬度——Microchip 的「FIGURE 1-1:」與標題是分開的窄區塊（2026-12-07 回歸：1-1、7-15 只抓到半邊）
     # 兩個圖說中心高度差 25pt 內、左右分開就算並排（LM317 左右圖說高度差 15pt 以上、不重疊，2026-12-07 實測）
     cy = (cap_rect.y0 + cap_rect.y1) / 2
-    side_by_side = any(CAP.match(b["text"]) and abs((b["rect"][1] + b["rect"][3]) / 2 - cy) < 45
-                       and abs(b["rect"][0] - cap_rect.x0) > W * 0.25 for b in blocks)
+    # 同一列的圖說用 _split_captions 找（並排的兩三個圖說常在同一個文字區塊：ST 圖 12／13、Intersil 圖 1／2、NXP 圖 13～15）
+    row = [pm.Rect(b[:4]) for b in _split_captions(page) if CAP.match(b[4].strip()) and abs((b[1] + b[3]) / 2 - cy) < 45]
+    others = [r for r in row if abs(r.x0 - cap_rect.x0) > W * 0.25]
     # 雙欄排版（ADI）：這頁的內文段落大多不到半頁寬，且圖說也只在一欄裡 → 只取圖說那一欄（另一欄的內文不能當邊界）
     paras = [b for b in blocks if len(b["text"]) >= 80]
     two_col = len(paras) >= 3 and sum(1 for b in paras if (b["rect"][2] - b["rect"][0]) < W * 0.5) >= len(paras) * 0.7
     centered = abs((cap_rect.x0 + cap_rect.x1) / 2 - W / 2) < W * 0.08  # 置中圖說＝跨兩欄的整頁寬圖（ADI 圖 1）
-    if side_by_side or (two_col and not centered and cap_rect.width < W * 0.5 and (cap_rect.x1 < W * 0.55 or cap_rect.x0 > W * 0.45)):
-        mid = (cap_rect.x0 + cap_rect.x1) / 2
+    mid = (cap_rect.x0 + cap_rect.x1) / 2
+    if len(others) >= 2:  # 三張以上並排：欄界＝相鄰圖說中心的中點
+        cs = sorted([(r.x0 + r.x1) / 2 for r in others] + [mid])
+        k = cs.index(mid)
+        x_lo = (cs[k - 1] + mid) / 2 - 10 if k else 0
+        x_hi = (mid + cs[k + 1]) / 2 + 10 if k + 1 < len(cs) else W
+    elif others or (two_col and not centered and cap_rect.width < W * 0.5 and (cap_rect.x1 < W * 0.55 or cap_rect.x0 > W * 0.45)):
         x_lo, x_hi = (0, W / 2 + 10) if mid < W / 2 else (W / 2 - 10, W)
     else:
         x_lo, x_hi = 0, W
     def in_col(r) -> bool:
         cx = (r[0] + r[2]) / 2
         return x_lo <= cx <= x_hi
-    # Microchip 圖有外框：外框裡的文字是圖的一部分，不能當邊界
+    # Microchip 圖有外框：外框裡的文字是圖的一部分，不能當邊界；寬度依欄寬算（ST 圖 12 並排在左欄，外框不到整頁 45%）
     frames = [d["rect"] for d in page.get_drawings()
-              if d["rect"].width > W * 0.45 and d["rect"].height > 40 and cap_rect.y1 - 5 <= d["rect"].y0 <= cap_rect.y1 + 40] if side == "above" else []
+              if d["rect"].width > (x_hi - x_lo) * 0.45 and d["rect"].x1 > x_lo and d["rect"].x0 < x_hi and d["rect"].height > 40
+              and cap_rect.y1 - 5 <= d["rect"].y0 <= cap_rect.y1 + 40] if side == "above" else []
     frame = max(frames, key=lambda r: r.width * r.height) if frames else None
-    bounds = [b for b in blocks if _is_body(b, body, W) and in_col(b["rect"]) and pm.Rect(b["rect"]) != cap_rect
-              and not (frame and pm.Rect(frame).contains(pm.Rect(b["rect"])))]
+    # 頁首頁尾不分欄都是邊界（ST 頁尾「DS5319 Rev 20」靠右，左欄的圖 12 曾包到頁尾的 ST 商標）
+    bounds = [b for b in blocks if _is_body(b, body, W) and pm.Rect(b["rect"]) != cap_rect
+              and (in_col(b["rect"]) or re.search(NOISE_DEFAULT, " ".join(b["text"].split())))
+              and not (frame and pm.Rect(frame).contains(pm.Rect(b["rect"])))
+              # 局部雙欄（Intersil 圖 13：圖在左欄、右欄是內文）：圖說不到半頁寬時，完全在圖說另一側、本身也不到半頁寬的段落
+              # 是另一欄的內文，不當邊界。置中圖說（ADI 圖 1 整頁寬圖）、整頁寬內文（NXP 內文從 x=150 起、圖說從 x=50 起）、
+              # 頁首頁尾區（上下 10%，NXP 頁首副標在右半邊）不適用
+              and not (cap_rect.width < W * 0.5 and not centered and (b["rect"][2] - b["rect"][0]) < W * 0.5
+                       and Hh * 0.1 < b["rect"][1] and b["rect"][3] < Hh * 0.9
+                       and (b["rect"][0] > cap_rect.x1 + 20 or b["rect"][2] < cap_rect.x0 - 20))]
+    # 表格（3 列 2 欄以上）也是邊界：NXP 圖 13～15 正上方是表 12，表格儲存格是小字、不算內文，會被包進圖（2026-12-07 PCA9685）
+    try:
+        tabs = [t for t in page.find_tables().tables if t.row_count >= 3 and t.col_count >= 2]
+    except Exception:  # noqa: BLE001  舊版 pymupdf 沒有 find_tables
+        tabs = []
+    bounds += [{"rect": tuple(t.bbox), "text": ""} for t in tabs
+               if t.bbox[2] > x_lo and t.bbox[0] < x_hi and not pm.Rect(t.bbox).intersects(cap_rect) and not (frame and pm.Rect(frame).intersects(pm.Rect(t.bbox)))]
     # 邊界是頁首頁尾時再往內留 12pt：頁尾旁的廠牌商標（ST logo）比頁尾文字高一點，會被當成圖（2026-12-07 LD1117 圖 1）
     def edge(b, inward: float) -> float:
-        return inward if re.search(NOISE_DEFAULT, b["text"].strip()) else 0.0
+        return inward if re.search(NOISE_DEFAULT, " ".join(b["text"].split())) else 0.0
     if side == "below":
         above = [b for b in bounds if b["rect"][3] < cap_rect.y0 - 2]
         top = max(above, key=lambda b: b["rect"][3], default=None)
@@ -133,12 +164,18 @@ def find_region(page, cap_rect, side: str = "above", body: float = 9.0):
         bot = min(below, key=lambda b: b["rect"][1], default=None)
         hi = min(bot["rect"][1] - edge(bot, 12), Hh * 0.94) if bot else Hh * 0.94  # 頁尾區不算
     rr = pm.Rect()
+    col = pm.Rect(x_lo, 0, x_hi, Hh)
+    # 並排時，比一欄還寬的繪圖或點陣圖（Intersil 首頁圖 1／2 共用的底圖）裁到這一欄；
+    # 小的不裁（NXP 圖 2 的腳位標籤會超過欄中線，裁了會切掉）
+    narrow = x_lo > 0 or x_hi < W
     for r in [d["rect"] for d in page.get_drawings()] + [pm.Rect(i["bbox"]) for i in page.get_image_info()]:
         if r.height < 2.5 and r.width > W * 0.6:
             continue  # 頁首頁尾的分隔線不算圖（否則 Microchip 外框會「包不住」而改用錯的範圍）
         ov = min(r.y1, hi - 1) - max(r.y0, lo - 2)
-        # 大部分落在範圍內就算（LM317 8-23 的佈線圖與圖說稍微重疊），最後再裁到邊界
+        # 大部分落在範圍內就算（LM317 8-23 的佈線圖與圖說稍微重疊），最後再裁到邊界；欄內與否用原始範圍判斷，再裁
         if ov > 0 and ov >= 0.6 * max(r.height, 0.1) and (r.width > 1 or r.height > 1) and in_col(r):
+            if narrow and r.width > (x_hi - x_lo):
+                r = r & col
             rr |= pm.Rect(r.x0, max(r.y0, lo - 2), r.x1, min(r.y1, hi - 1))
     for b in blocks:  # 圖中的文字標籤也要包進來
         r = pm.Rect(b["rect"])
@@ -146,10 +183,66 @@ def find_region(page, cap_rect, side: str = "above", body: float = 9.0):
             rr |= r
     # 外框要真的包住圖裡的繪圖才用（ST 會抓到一條軸線而截斷，2026-12-07）
     if frame and (rr.is_empty or pm.Rect(frame.x0 - 5, frame.y0 - 5, frame.x1 + 5, frame.y1 + 5).contains(rr)):
-        return pm.Rect(frame.x0, frame.y0, frame.x1, min(frame.y1, hi - 3))
-    if rr.is_empty or rr.height < 15:
+        rr = pm.Rect(frame.x0, frame.y0, frame.x1, min(frame.y1, hi - 3)) & col  # ST 圖 12／13 共用一個外框 → 裁到欄
+    elif rr.is_empty or rr.height < 15:
         rr = pm.Rect(max(x_lo, 30), lo, min(x_hi, W - 30), hi)
     return rr
+
+
+def uncaptioned(page, body: float, have: list, is_noise=None) -> list:
+    """沒有圖說的圖（Renesas RL78 的時序圖、連接圖只在上方印一行粗體標題）：
+    這頁的向量繪圖扣掉表格（find_tables）、頁首頁尾分隔線、已找到的圖後，相鄰的聚成一群；
+    夠大（寬 ≥60、高 ≥25、至少 3 筆繪圖）才算圖，再把群組旁邊的小字標籤包進來；標題＝正上方 40pt 內最近的短行。
+    find_tables 漏掉的格線表（Renesas 參數表）＝有 3 條以上橫跨整群的細橫線、2 條以上縱貫整群的細直線，不算圖。
+    is_noise：doctrans.json 的頁首頁尾（Renesas 每頁「RL78/I1D 3. PACKAGE DRAWINGS」）。回傳 [(範圍, 標題)]，依由上而下。"""
+    def noisy(t: str) -> bool:
+        t = " ".join(t.split())
+        return bool(re.search(NOISE_DEFAULT, t) or (is_noise and is_noise(t)))
+    pm = _pymupdf()
+    W, Hh = page.rect.width, page.rect.height
+    blocks = _blocks(page)
+    noise = [pm.Rect(b["rect"]) for b in blocks if noisy(b["text"])]
+    top = max([r.y1 for r in noise if r.y1 < Hh * 0.2] + [Hh * 0.06])
+    bot = min([r.y0 for r in noise if r.y0 > Hh * 0.8] + [Hh * 0.94])
+    try:
+        tables = [pm.Rect(t.bbox) + (-3, -3, 3, 3) for t in page.find_tables().tables]
+    except Exception:  # noqa: BLE001  舊版 pymupdf 沒有 find_tables
+        tables = []
+    skip = tables + [r + (-3, -3, 3, 3) for r in have]
+    rects = [d["rect"] for d in page.get_drawings()
+             if d["rect"].y0 >= top + 2 and d["rect"].y1 <= bot - 2 and not (d["rect"].height < 2.5 and d["rect"].width > W * 0.6)
+             and not any(t.contains(d["rect"]) for t in skip) and (d["rect"].width > 0.5 or d["rect"].height > 0.5)]
+    groups: list[list] = []
+    for r in rects:  # 相距 15pt 內的繪圖併成一群（併到不能再併為止）
+        g = [r]
+        for other in [x for x in groups if any((y + (-15, -15, 15, 15)).intersects(r) for y in x)]:
+            g += other
+            groups.remove(other)
+        groups.append(g)
+    out = []
+    for g in groups:
+        rr = pm.Rect()
+        for r in g:
+            rr |= r
+        if len(g) < 3 or rr.width < 60 or rr.height < 25:
+            continue
+        hl = sum(1 for r in g if r.height < 2 and r.width >= rr.width * 0.9)
+        vl = sum(1 for r in g if r.width < 2 and r.height >= rr.height * 0.9)
+        if hl >= 3 and vl >= 2:
+            continue  # 格線表格
+        for _ in range(2):  # 圖旁的訊號名、方塊名稱（不是內文段落）
+            for b in blocks:
+                br = pm.Rect(b["rect"])
+                if (rr + (-20, -12, 20, 12)).intersects(br) and not _is_body(b, body, W) and top <= br.y0 and br.y1 <= bot:
+                    rr |= br
+        # 標題＝粗體，或單行且不像句子（不以「.」結尾）；Note／Remark／Caution 與內文段落的最後一行不算（RL78 P93、P94）
+        above = [b for b in blocks if b["rect"][3] <= rr.y0 + 1 and rr.y0 - b["rect"][3] < 40 and len(b["text"]) < 160
+                 and not noisy(b["text"]) and b["rect"][2] > rr.x0 - 40 and b["rect"][0] < rr.x1 + 40
+                 and not re.match(r"(Notes?|Remarks?|Caution)\b", b["text"].strip())
+                 and (b.get("bold") or ("\n" not in b["text"].strip() and not b["text"].strip().endswith(".")))]
+        t = max(above, key=lambda b: b["rect"][3], default=None)
+        out.append((rr, " ".join(t["text"].split()) if t else ""))
+    return sorted(out, key=lambda x: (x[0].y0, x[0].x0))
 
 
 CAPTION_BELOW_VENDORS = re.compile(r"Texas Instruments|www\.ti\.com|Analog Devices|www\.analog\.com|NXP Semiconductors|www\.nxp\.com")
@@ -222,6 +315,32 @@ def group_labels(page, reg) -> list[dict]:
             for g in groups if re.search(r"[A-Za-z]{2,}", g["text"])]
 
 
+def _split_captions(page) -> list[tuple]:
+    """同 page.get_text("blocks")，但左右並排的兩個圖說若在同一個文字區塊（Intersil 首頁「FIGURE 1. …」「FIGURE 2. …」同一列），
+    拆成兩個區塊；否則第二張圖會被漏掉（2026-12-07 ISL29125）。"""
+    W = page.rect.width
+    out = []
+    for b in page.get_text("dict")["blocks"]:
+        # 同 get_text("blocks")：span 直接接，不加空白（「I2C」「VOUT」的上下標）
+        lines = [(ln["bbox"], "".join(s["text"] for s in ln["spans"]).strip()) for ln in b.get("lines", [])]
+        lines = [(r, t) for r, t in lines if t]
+        if not lines:
+            continue
+        caps = [k for k, (_, t) in enumerate(lines) if CAP.match(t)]
+        if len(caps) >= 2 and max(lines[k][0][0] for k in caps) - min(lines[k][0][0] for k in caps) > W * 0.25:
+            groups = {k: [lines[k]] for k in caps}
+            for k, (r, t) in enumerate(lines):
+                if k not in groups:  # 接續行歸給水平位置重疊最多的圖說
+                    best = max(caps, key=lambda c: min(r[2], lines[c][0][2]) - max(r[0], lines[c][0][0]))
+                    groups[best].append((r, t))
+            for g in groups.values():
+                out.append((min(r[0] for r, _ in g), min(r[1] for r, _ in g), max(r[2] for r, _ in g), max(r[3] for r, _ in g),
+                            "\n".join(t for _, t in g)))
+        else:
+            out.append((*b["bbox"], "\n".join(t for _, t in lines)))
+    return out
+
+
 def caption_rect(page, b):
     """圖說的實際範圍＝以「Figure N」開頭的那一行＋它下面同字級的接續行。
     PDF 有時把圖裡最後一列標籤和圖說放在同一個文字區塊（ADI 圖 3 的 SCLK 列），用整個區塊會把圖從中間切斷。"""
@@ -247,16 +366,18 @@ def scan(d: Doc) -> int:
     pdf = pm.open(d.pdf)
     side = d.cfg.get("fig_caption") or caption_side(pdf)
     body = body_font_size(pdf)
-    chapters = {int(m.group(1)) for r in d.cfg.get("regions", []) if (m := re.match(r"第 (\d+) 章", r.get("name", "")))} or None
+    # init 沒偵測到有編號的章（ADI、Intersil）就不認章號，否則頁尾頁碼會被當成章（2026-12-07 ISL29125）
+    chapters = {int(m.group(1)) for r in d.cfg.get("regions", []) if (m := re.match(r"第 (\d+) 章", r.get("name", "")))}
     out, seen = [], set()
     for page in pdf:
-        blocks = page.get_text("blocks")
+        blocks = _split_captions(page)
         for b in blocks:
             s = b[4].strip()
             m = CAP.match(s)
-            if not m or DOT_LEADER.search(s) or m.group(1) in seen:
+            if not m or DOT_LEADER.search(s) or cap_id(m.group(1)) in seen:
                 continue  # 圖目錄（點線）與重複出現的同一圖號（續頁）跳過
-            seen.add(m.group(1))
+            fid = cap_id(m.group(1))
+            seen.add(fid)
             cap = caption_rect(page, b) or pm.Rect(b[:4])
             title = " ".join(m.group(2).split())
             if not title:
@@ -265,10 +386,17 @@ def scan(d: Doc) -> int:
                 for x in same:
                     cap |= pm.Rect(x[:4])
             reg = find_region(page, cap, side, body)
-            out.append({"id": m.group(1), "page": page.number, "title": title, "rect": [round(v, 2) for v in reg],
+            out.append({"id": fid, "page": page.number, "title": title, "rect": [round(v, 2) for v in reg],
                         "section": section_of(pdf, page.number, cap.y0, body, chapters), "spans": group_labels(page, reg)})
+        if d.cfg.get("fig_uncaptioned"):
+            have = [pm.Rect(f["rect"]) for f in out if f["page"] == page.number]
+            for k, (reg, title) in enumerate(uncaptioned(page, body, have, d.is_noise), 1):
+                out.append({"id": f"P{page.number + 1}-{k}", "page": page.number, "title": title, "uncaptioned": True,
+                            "rect": [round(v, 2) for v in reg], "section": section_of(pdf, page.number, reg.y0, body, chapters),
+                            "spans": group_labels(page, reg)})
     (d.figs / "figs.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"[圖] 找到 {len(out)} 張（圖說在圖的{'下方' if side == 'below' else '上方'}）")
+    nu = sum(1 for f in out if f.get("uncaptioned"))
+    print(f"[圖] 找到 {len(out)} 張（圖說在圖的{'下方' if side == 'below' else '上方'}）" + (f"，其中 {nu} 張沒有圖說（以上方標題行命名）" if nu else ""))
     return 0
 
 

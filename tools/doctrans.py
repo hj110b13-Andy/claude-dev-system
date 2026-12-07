@@ -60,13 +60,16 @@ def init(a) -> int:
     text = "\n".join(lines)
     meta = pdf_meta(pdf)
     title = a.title or meta.get("title") or next((l.strip() for l in lines[:40] if re.fullmatch(r"[A-Z0-9][A-Z0-9/\-]{4,}", l.strip())), pdf.stem)
-    # 文件編號：Microchip「DS00002335C」、ST「DS5319」「DocID2572」、TI「SLVS044Z – 日期」
-    doc_id = a.doc_id or next((m.group(1) for pat in (r"\b(DS\d{6,}[A-Z]?)\b", r"\b([A-Z]{4}\d{3}[A-Z]?)\s+[–-]\s+[A-Z]{3,}", r"\b(DS\d{4,5}|DocID\d{4,6})\s+Rev\b")
-                               if (m := re.search(pat, text))), "")
+    # 文件編號：Microchip「DS00002335C」、ST「DS5319」「DocID2572」、TI「SLVS044Z – 日期」、Renesas「R01DS0244EJ0241」、Intersil「FN8424.2」
+    doc_id = a.doc_id or next((m.group(1) for pat in (r"\b(DS\d{6,}[A-Z]?)\b", r"\b([A-Z]{4}\d{3}[A-Z]?)\s+[–-]\s+[A-Z]{3,}", r"\b(DS\d{4,5}|DocID\d{4,6})\s+Rev\b", r"\b(R\d{2}DS\d{4}EJ\d{4})\b", r"^(FN\d{4}(?:\.\d+)?)\b")
+                               if (m := re.search(pat, text, re.M))), "")
     # 版權：「© 2025 Texas Instruments Incorporated」「© 2023 STMicroelectronics」；Microchip 轉文字後 © 會掉（「2017-2021 Microchip Technology Inc.」）
-    cr = a.copyright or (("© " + m.group(1).strip()) if (m := re.search(
-        r"(?:©\s*)?(\d{4}(?:\s*[-–]\s*\d{4})?\s+(?:[A-Z][\w.,]*\s+){0,4}?(?:Inc\.|Incorporated|STMicroelectronics|Ltd\.?|N\.V\.|AG))", text)) else "")
-    if not cr and (m := re.search(r"©\s*((?:[A-Z][\w.,]*\s+){1,4}\d{4})", text)):  # NXP「© NXP Semiconductors N.V. 2015」公司在年份前
+    # 有 © 的優先（Renesas 法律聲明裡另有「2012 Renesas Electronics Corporation」）
+    cr_pat = r"(\d{4}(?:\s*[-–]\s*\d{4})?\s+(?:[A-Z][\w.,]*\s+){0,4}?(?:Inc\.|Incorporated|STMicroelectronics|Ltd\.?|N\.V\.|AG|Corporation|LLC))"
+    m = re.search(r"©\s*" + cr_pat, text) or re.search(cr_pat, text)
+    cr = a.copyright or (("© " + m.group(1).strip()) if m else "")
+    # 公司在年份前：NXP「© NXP Semiconductors N.V. 2015」、Intersil「Copyright Intersil Americas LLC 2013, 2014」
+    if not cr and (m := re.search(r"(?:©|Copyright)\s*((?:[A-Z][\w.,]*\s+){1,4}\d{4}(?:,\s*\d{4})?)", text)):
         cr = "© " + m.group(1).strip()
     toc = meta.get("toc") or []
     heads = outline_heads(toc, lines) if toc else []
@@ -75,7 +78,9 @@ def init(a) -> int:
            "copyright": cr, "product": a.product or (f"{title}（{meta['subtitle']}）" if meta.get("subtitle") else title),
            "page_size": meta.get("page_size", "letter"), "content_width": meta.get("content_width", 488),
            "chapter_dot0": bool(heads and heads[0][3]),
-           "noise_lines": detect_noise(lines, title, meta.get("pages", 50)),
+           "noise_lines": detect_noise(lines, title, meta.get("pages", 50), heads),
+           # 圖大多沒有圖說（Renesas 時序圖只有一行標題）→ figures 另外找沒圖說的圖
+           "fig_uncaptioned": meta.get("captions", 99) < meta.get("pages", 50) / 10,
            "regions": auto_regions(lines, toc), "fig_fixes": {"labels": {}, "titles": {}, "words": []}}
     (root / "doctrans.json").write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"[init] {root / 'doctrans.json'}：型號 {title}｜文件 {doc_id or '（未偵測到）'}｜{cfg['page_size']}｜{len(cfg['regions'])} 區"
@@ -97,7 +102,9 @@ def pdf_meta(pdf: Path) -> dict:
     p0 = d[0]
     spans = sorted(((s["size"], s["text"].strip()) for b in p0.get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]
                     if s["text"].strip()), reverse=True)
-    out: dict = {"pages": d.page_count, "toc": d.get_toc()}
+    from doctrans_lib.common import CAP_FIG, DOT_LEADER
+    out: dict = {"pages": d.page_count, "toc": d.get_toc(),
+                 "captions": len({b[4].split()[1] for p in d for b in p.get_text("blocks") if CAP_FIG.match(b[4].strip()) and not DOT_LEADER.search(b[4])})}
     # 型號要像料號（有英文也有數字、至少 4 字）：ADI 首頁最大字是量程單位「g」（±16 g），不能直接取最大字
     partlike = [x for x in spans if re.match(r"^[A-Z][A-Za-z0-9/\-]*\d[A-Za-z0-9/\-]*", x[1]) and len(x[1].split()[0]) >= 4]
     if partlike and partlike[0][0] >= spans[0][0] - 8:
