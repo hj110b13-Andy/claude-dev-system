@@ -28,8 +28,15 @@ RPROMPT = """你是資深硬體工程師，負責審閱規格書譯文。以下�
 >>>"""
 
 
+def auto_ok(wrong: str, fix: str) -> bool:
+    """能不能自動套用：修正會改動任何數字就不行（交人工對原文）。
+    2026-12-07 KSZ8863 實測：審閱模型把表 4-15「30-16」改成「15-16」、編造 VP 2.28／2.52、把 I²C tsbs／tsbh 對調——錯的全都牽涉數字。"""
+    return bool(wrong and fix and wrong != fix) and re.findall(r"\d+(?:\.\d+)?", wrong) == re.findall(r"\d+(?:\.\d+)?", fix)
+
+
 def review(d: Doc, ids: list[str], model: str | None = None) -> int:
-    """審閱指定段（預設全部）；能精確對上（譯文中唯一）的修正自動套用，其餘列進 review/applied.md 待人工。"""
+    """審閱指定段（預設全部）；能精確對上（譯文中唯一）且不改動數字的修正自動套用，其餘列進 review/applied.md 待人工。
+    審閱模型也會出錯：待人工項要逐條對原書頁面，不可照單全收。"""
     out = d.root / "review"
     out.mkdir(exist_ok=True)
     (d.chunks / "bak").mkdir(exist_ok=True)
@@ -63,7 +70,7 @@ def review(d: Doc, ids: list[str], model: str | None = None) -> int:
         new, applied, skipped = zh, [], []
         for it in res:
             w, fx = it.get("wrong", ""), it.get("fix", "")
-            if w and fx and w != fx and new.count(w) == 1:
+            if auto_ok(w, fx) and new.count(w) == 1:
                 new = new.replace(w, fx)
                 applied.append(it)
             else:

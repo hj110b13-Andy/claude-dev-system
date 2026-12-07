@@ -46,6 +46,13 @@ class Verify(unittest.TestCase):
         self.assertEqual(check.norm("1518 bytes"), check.norm("1518 位元組"))
         self.assertNotIn(check.norm("1518bytes"), check.norm("最大長度 1518 位元"))
 
+    def test_review_fix_changing_numbers_not_auto_applied(self):
+        # 審閱模型把「30-16」改成「15-16」、編造 2.28／2.52：改到數字的修正一律交人工
+        self.assertFalse(check.auto_ok("| 30-16 | Reserved |", "| 15-16 | Reserved |"))
+        self.assertFalse(check.auto_ok("— | 2.4 —", "2.28 | 2.4 | 2.52"))
+        self.assertTrue(check.auto_ok("使用 FID 標籤？", "使用 FID 旗標？"))
+        self.assertTrue(check.auto_ok("暫存器 196 的 bit 3", "暫存器 196 的位元 3"))
+
     def test_register_range_split(self):
         # 譯文把 registers 175-186 寫成 17-186，舊規則抓不到
         self.assertEqual(check.items("set by the registers 175-186 bit [7]")["暫存器"], {"175", "186"})
