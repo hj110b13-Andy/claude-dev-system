@@ -2,6 +2,18 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.47.0（2026-12-07）
+
+使用者：「也幫我支援 onsemi、Microchip 舊 Atmel 的規格書格式」「一樣要下載的你自己用，不用問我」——實測 onsemi NCP1117、LM358（onsemi.com）與 Microchip（原 Atmel）ATtiny25/45/85、AT24C256C（microchip.com）。
+
+- onsemi：沒有書籤、章也沒編號，文字偵測曾把頁尾「8 Your Opinion Matters」、圖裡標籤「4 CRf R1 R2 …」、封裝附註「5 Dimension E …」排成假章。頁尾「www.onsemi.com Share Feedback」「N Your Opinion Matters」加進頁首頁尾規則；沒書籤時文字偵測到的章要在 PDF 上是粗體或大字才算（`figures.confirm_chapters`），不足 3 章就整份依大小切段；沒有有編號的章時圖不找小節（封面「1.0 A Low-Dropout」曾讓 32 張圖都歸到小節 1.0）。
+- onsemi 圖：圖與圖說之間常夾一段說明文字，圖曾只剩細條（NCP1117 圖 30、31，LM358 圖 8、11、16）→ 不到 30pt 時跳過緊貼圖說的連續說明文字重試，遇到圖說／標題／表格／頁首頁尾就停；首頁三張並排靠得近，並排改為「同一列、水平不重疊」（圖 1、2 曾合成一張）；同一列兩個圖說併成一個區塊時用拆開後的範圍當邊界（圖 31 曾包到圖 29）；局部雙欄（左欄內文、右欄曲線圖）只取圖說那一欄；寬度判斷改用整個圖說區塊（NXP「Fig 7.」、Atmel「Figure 6-2.」編號與標題分開，只取編號時被誤判成窄欄）。
+- 型號：首頁同字級時取最先出現的（曾抓成 NCV1117、NCV2904，也修正 STM32 抓成 STM32F103xB）；「NCP1117, NCP1117I,」型號清單取第一個；副標不收型號清單行。每頁都有但不到 12 字的短行不當頁首（onsemi「out」「(Pb−Free)」、KSZ8863 的「Reserved」原本會被當頁首濾掉，可能讓表格掉格）。
+- Atmel：章靠書籤（`1. Pin Configurations`）、圖說「Figure 4-1.」原本就支援；頁尾「ATtiny25/45/85 [DATASHEET] 21」頁碼每頁不同（目錄頁是羅馬數字）、重複次數抓不到，加進規則；暫存器圖畫成格子，緊貼圖說 25pt 內的「表格」視為圖本身（圖 4-2 曾只剩細條）。
+- 譯文有 `[[FIG …]]` 但原書找不到對應圖（Gemini 替沒圖說的方塊圖自編「[[FIG 3-1]]」、封裝圖寫「[[FIG]]」，AT24C256C 實測 5 個）：排版時移除並列出「譯文有標記但原書找不到的圖」，提示可設 `fig_uncaptioned: true` 重跑 figures（實測可補回方塊圖與 4 張封裝圖）；沒圖說的圖若上方標題是表名就是表格，不算圖。
+- 回歸（v0.46.0 對新版逐張比對 14 份）：KSZ8863、LM317、TPS54331、STM32F103、LD1117、PCA9685、TLE4964、RL78/I1D、AT24C256C、ATtiny85（除圖 4-2 修正）的圖範圍與小節完全相同；ADXL345 圖 1 左緣內縮 10pt（看過沒切到圖）；其餘差異都是上述修正；KSZ8863 分段數不變（只多保留了「Reserved」）。端到端（Flash-Lite 翻譯＋圖中文化＋排版）：NCP1117、AT24C256C 表格儲存格遺失 0、未放入的圖無、無殘留標記。
+- 測試 `Vendors4` 6 項。
+
 ## 0.46.0（2026-12-07）
 
 使用者：「也幫我支援 Infineon、Renesas 的規格書格式，文件你一樣直接下載就好不用問我」——實測 Infineon TLE4964-2K（infineon.com）、Renesas RL78/I1D（ampheo 鏡像）、Renesas（原 Intersil）ISL29125（sparkfun.com）。

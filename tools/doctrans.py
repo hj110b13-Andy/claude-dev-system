@@ -73,7 +73,16 @@ def init(a) -> int:
         cr = "© " + m.group(1).strip()
     toc = meta.get("toc") or []
     heads = outline_heads(toc, lines) if toc else []
-    heads = heads if len(heads) >= 3 else chapter_heads(lines)
+    if len(heads) < 3:
+        # 沒有書籤才用文字偵測；偵測到的章要在 PDF 上真的是粗體或大字標題才算（onsemi 沒書籤、章也沒編號，
+        # 圖裡標籤「4 CRf R1 R2 …」、封裝附註「5 Dimension E Is Measured…」曾被當成章，2026-12-07 LM358）
+        heads = chapter_heads(lines)
+        try:
+            from doctrans_lib.figures import confirm_chapters
+            heads = confirm_chapters(pdf, heads)
+        except ImportError:  # 沒裝 pymupdf 就照文字偵測
+            pass
+        heads = heads if len(heads) >= 3 else []
     cfg = {"pdf": str(pdf), "title": title, "subtitle": a.subtitle or meta.get("subtitle", ""), "doc_id": doc_id,
            "copyright": cr, "product": a.product or (f"{title}（{meta['subtitle']}）" if meta.get("subtitle") else title),
            "page_size": meta.get("page_size", "letter"), "content_width": meta.get("content_width", 488),
@@ -81,7 +90,7 @@ def init(a) -> int:
            "noise_lines": detect_noise(lines, title, meta.get("pages", 50), heads),
            # 圖大多沒有圖說（Renesas 時序圖只有一行標題）→ figures 另外找沒圖說的圖
            "fig_uncaptioned": meta.get("captions", 99) < meta.get("pages", 50) / 10,
-           "regions": auto_regions(lines, toc), "fig_fixes": {"labels": {}, "titles": {}, "words": []}}
+           "regions": auto_regions(lines, heads=heads), "fig_fixes": {"labels": {}, "titles": {}, "words": []}}
     (root / "doctrans.json").write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"[init] {root / 'doctrans.json'}：型號 {title}｜文件 {doc_id or '（未偵測到）'}｜{cfg['page_size']}｜{len(cfg['regions'])} 區"
           f"｜頁首頁尾 {len(cfg['noise_lines'])} 種")
@@ -100,8 +109,10 @@ def pdf_meta(pdf: Path) -> dict:
         return {}
     d = pymupdf.open(pdf)
     p0 = d[0]
-    spans = sorted(((s["size"], s["text"].strip()) for b in p0.get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]
-                    if s["text"].strip()), reverse=True)
+    # 字級大的優先；同字級依出現位置（onsemi 首頁「NCP1117, NCP1117I,」與「NCV1117」同為 18pt，要取先出現的）
+    spans = [(s["size"], s["text"].strip()) for s in sorted(
+        (s for b in p0.get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"] if s["text"].strip()),
+        key=lambda s: (-round(s["size"], 1), s["bbox"][1], s["bbox"][0]))]
     from doctrans_lib.common import CAP_FIG, DOT_LEADER
     out: dict = {"pages": d.page_count, "toc": d.get_toc(),
                  "captions": len({b[4].split()[1] for p in d for b in p.get_text("blocks") if CAP_FIG.match(b[4].strip()) and not DOT_LEADER.search(b[4])})}
@@ -111,6 +122,8 @@ def pdf_meta(pdf: Path) -> dict:
         spans = partlike + [x for x in spans if x not in partlike]
     if spans:
         big = spans[0][1]
+        if re.match(r"^[A-Z0-9][A-Za-z0-9/\-]{3,},", big):  # 「NCP1117, NCP1117I,」多個型號並列 → 取第一個
+            big = big.split(",")[0]
         m = re.match(r"^([A-Z0-9][A-Za-z0-9/\-]{3,}(?:/[A-Za-z0-9\-]+)*)\s+(.+)$", big)
         out["title"], sub = (m.group(1), m.group(2)) if m else (big, "")
         if not sub:
@@ -122,7 +135,9 @@ def pdf_meta(pdf: Path) -> dict:
                 for ln in b.get("lines", []):
                     t = " ".join(s["text"].strip() for s in ln["spans"] if s["text"].strip())
                     sz = max((s["size"] for s in ln["spans"]), default=0)
-                    if (t and sz >= 12.5 and ln["bbox"][1] < p0.rect.height * 0.25 and out["title"] not in t
+                    # 型號清單行（onsemi「LM358E, LM2904, LM2904A, …」）不是副標
+                    partlist = all(re.match(r"^[A-Z]{2,}\d", x.strip()) for x in t.split(",") if x.strip())
+                    if (t and sz >= 12.5 and ln["bbox"][1] < p0.rect.height * 0.25 and out["title"] not in t and not partlist
                             and not CHAPTER_LIKE.match(t) and not re.match(r"^(Features|Datasheet|Data Sheet|FEATURES|Description|DESCRIPTION)\b", t)):
                         rows.append((ln["bbox"][1], t))
             sub = re.sub(r"\s+", " ", " ".join(t for _, t in sorted(rows))).strip()

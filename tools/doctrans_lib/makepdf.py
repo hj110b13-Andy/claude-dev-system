@@ -197,6 +197,17 @@ def fig_html(d: Doc, f: dict, trans: dict) -> str:
             f'<img src="figs/fig_{f["id"]}.png" style="width:{w:.1f}%"></div>')
 
 
+ORPHAN = re.compile(r"<p>\s*(?:<code>)?\[\[FIG\s*([^\]]*)\]\](?:</code>)?\s*</p>|\[\[FIG\s*([^\]]*)\]\]")
+
+
+def strip_orphans(html: str) -> tuple[str, list]:
+    """放完圖後還留著的 [[FIG …]]：原書找不到這張圖（Gemini 替沒圖說的圖自編號碼「[[FIG 3-1]]」、封裝圖寫「[[FIG]]」，
+    2026-12-07 AT24C256C）。移除標記免得印在頁面上，並回報讓人對原書補圖。"""
+    found: list = []
+    html = ORPHAN.sub(lambda m: found.append((m.group(1) or m.group(2) or "（無編號）").strip()) or "", html)
+    return html, found
+
+
 def insert_figures(d: Doc, html: str) -> tuple[str, list]:
     fj = d.figs / "figs.json"
     if not fj.exists():
@@ -248,6 +259,7 @@ def build(d: Doc) -> int:
     cover = re.split(r"^#+\s*目錄.*$", cover, maxsplit=1, flags=re.M)[0]
     toc: list = []
     body_html, unplaced = insert_figures(d, relevel("\n".join(body), toc, d.cfg.get("chapter_dot0", True)))
+    body_html, orphans = strip_orphans(body_html)
     toc_html = "".join(f'<div class="t{dp}"><a href="#{a}">{H.escape(n)}　{H.escape(t)}</a></div>' for dp, n, t, a in toc)
     cfg = d.cfg
     css = CSS.replace("size: letter", "size: " + cfg.get("page_size", "letter")).replace("{TITLE}", cfg.get("title", "")).replace("{COPY}", "原文 " + cfg.get("copyright", "")).replace("{DOCID}", cfg.get("doc_id", ""))
@@ -270,4 +282,6 @@ def build(d: Doc) -> int:
     subprocess.run([str(exe), "--headless=new", "--disable-gpu", "--no-pdf-header-footer", "--allow-file-access-from-files",
                     f"--print-to-pdf={p}", h.as_uri()], check=True, capture_output=True, timeout=300)
     print(f"[PDF] {p}（未完成 {len(missing)} 段，未放入的圖 {unplaced or '無'}）")
+    if orphans:
+        print(f"[核對] 譯文有標記但原書找不到的圖 {orphans}：多半是原書沒有圖說的圖，對照原書頁面決定要不要補（doctrans.json 設 fig_uncaptioned: true 後重跑 figures）")
     return 0 if not lost else 4

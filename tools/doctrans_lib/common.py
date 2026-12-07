@@ -50,7 +50,11 @@ NOISE_DEFAULT = (r"^(\?|©)\s*20\d\d.*page \d+\s*$|^(Product Folder Links|Submit
                  r"^Copyright ©|\b(DS|DocID)\d+ Rev \d+|^\d+/\d+$|^DS\d+[A-Z]?-page \d+|"
                  r"Rev\. ?\w+ \| Page \d+ of \d+|\bRev\. \d+ — .*\b\d+ of \d+$|subject to legal disclaimers|^© NXP|"
                  # Infineon「Data Sheet 7 Revision 1.2, 2019-12-20」、Renesas「R01DS0244EJ0241 Rev. 2.41 Page 36 of 103」、Intersil「FN8424.2」
-                 r"^Data ?Sheet \d+ Revision [\d.]+|\bR\d{2}DS\d{4}EJ\d{4}\b|^Page \d+ of \d+$|^FN\d{4}\.\d+$")
+                 r"^Data ?Sheet \d+ Revision [\d.]+|\bR\d{2}DS\d{4}EJ\d{4}\b|^Page \d+ of \d+$|^FN\d{4}\.\d+$|"
+                 # onsemi 每頁頁尾「www.onsemi.com Share Feedback」「3 Your Opinion Matters」
+                 r"\bYour Opinion Matters$|^Share Feedback\b|"
+                 # Atmel 每頁頁尾「ATtiny25/45/85 [DATASHEET] 21」「2 AT24C256C [DATASHEET]」（頁碼每頁不同，重複次數抓不到）
+                 r"^(\d+\s+)?\S+ \[DATASHEET\](\s+(\d+|[ivxl]+))?$")  # 目錄頁是羅馬數字頁碼
 
 
 class Doc:
@@ -197,12 +201,14 @@ def outline_heads(toc: list, src_lines: list[str]) -> list[tuple[int, int | None
     return heads
 
 
-def auto_regions(src_lines: list[str], toc: list | None = None) -> list[dict]:
+def auto_regions(src_lines: list[str], toc: list | None = None, heads: list | None = None) -> list[dict]:
     """依章自動分區；表格為主的章（暫存器、電氣特性、規格、時序、封裝、附錄…）用 table，其餘 deep。
-    章優先取 PDF 書籤（toc），對到 3 章以上才用；否則用文字偵測（chapter_heads）。第一章之前（封面特色、目錄）另成一區 deep。"""
-    heads = outline_heads(toc, src_lines) if toc else []
-    if len(heads) < 3:
-        heads = chapter_heads(src_lines)
+    章優先取 PDF 書籤（toc），對到 3 章以上才用；否則用文字偵測（chapter_heads）。第一章之前（封面特色、目錄）另成一區 deep。
+    heads：init 已算好（文字偵測的章經 PDF 字型確認過）就直接用。"""
+    if heads is None:
+        heads = outline_heads(toc, src_lines) if toc else []
+        if len(heads) < 3:
+            heads = chapter_heads(src_lines)
     regions = []
     if heads and heads[0][0] > 1:
         regions.append({"start": 1, "end": heads[0][0] - 1, "name": "封面特色與目錄", "kind": "deep"})
@@ -241,7 +247,7 @@ def detect_noise(src_lines: list[str], title: str, pages: int, heads: list | Non
     for s, n in c.items():
         if n >= max(4, int(pages * 0.15)) and (re.search(key, s) or re.search(r"www\.|Rev\.? \d|page \d|\d+/\d+$|©|Product Folder", s)):
             out.append(s)
-        elif n >= max(6, int(pages * 0.6)) and len(s) < 80:
+        elif n >= max(6, int(pages * 0.6)) and 12 <= len(s) < 80:  # 太短的是圖表裡的字（onsemi「out」「(Pb−Free)」）
             out.append(s)  # 六成以上的頁都有的短行＝頁首（NXP「NXP Semiconductors」「16-channel, 12-bit PWM … controller」）
     out += [h[1:] for h in hdr if h.startswith("@") and h[1:] not in out]
     return sorted(out)

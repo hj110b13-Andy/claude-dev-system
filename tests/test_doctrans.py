@@ -179,6 +179,53 @@ class Vendors3(unittest.TestCase):
         self.assertEqual(figures._heading(blk("3.4.5 802.1P PRIORITY", True), 11.0).group(1), "3.4.5")
 
 
+class Vendors4(unittest.TestCase):
+    """使用者：「也幫我支援 onsemi、Microchip 舊 Atmel 的規格書格式」——2026-12-07 用 onsemi NCP1117、LM358 與
+    Atmel ATtiny25/45/85、AT24C256C 實測。"""
+
+    def test_onsemi_footer(self):
+        import re
+        for s in ("3 Your Opinion Matters", "Share Feedback", "www.onsemi.com Share Feedback",
+                  "ATtiny25/45/85 [DATASHEET] 2", "2 AT24C256C [DATASHEET]", "AT24C256C [DATASHEET]  5"):  # Atmel 頁尾
+            self.assertTrue(re.search(common.NOISE_DEFAULT, s), s)
+        self.assertFalse(re.search(common.NOISE_DEFAULT, "See the ATtiny85 [DATASHEET] for details"))
+
+    def test_short_repeated_chart_words_not_headers(self):
+        # onsemi 曲線圖裡每頁都有的「out」、訂購表的「(Pb−Free)」不是頁首（濾掉會讓表格掉格）；KSZ 的「Reserved」同理
+        lines = ["out"] * 12 + ["(Pb−Free)"] * 12 + ["Reserved"] * 12 + ["NXP Semiconductors"] * 12
+        noise = common.detect_noise(lines, "NCP1117", 16)
+        self.assertEqual(noise, ["NXP Semiconductors"])
+
+    def test_orphan_markers_removed_and_reported(self):
+        # Gemini 替原書沒圖說的方塊圖自編「[[FIG 3-1]]」、封裝圖寫「[[FIG]]」：對不到圖，移除並回報（2026-12-07 AT24C256C）
+        html, found = makepdf.strip_orphans("<p>[[FIG 3-1]]</p><p>文字</p><p><code>[[FIG]]</code></p>")
+        self.assertEqual(html, "<p>文字</p>")
+        self.assertEqual(found, ["3-1", "（無編號）"])
+
+    def test_no_chapters_means_one_region(self):
+        self.assertEqual([r["name"] for r in common.auto_regions(["a", "b"], heads=[])], ["全文"])
+
+    @unittest.skipUnless(__import__("importlib").util.find_spec("pymupdf"), "需要 pymupdf")
+    def test_text_chapters_confirmed_by_font(self):
+        # 沒書籤時文字偵測到的章，要在 PDF 上是粗體或大字：onsemi 圖裡標籤「4 CRf R1 R2 …」、封裝附註「5 Dimension E …」是細字
+        import pymupdf
+        with tempfile.TemporaryDirectory() as td:
+            pdf = Path(td) / "x.pdf"
+            d = pymupdf.open()
+            pg = d.new_page()
+            y = 60
+            for t, font, size in (("1 Introduction", "hebo", 14), ("2 Pin Description", "hebo", 14), ("3 Electrical Specs", "hebo", 14),
+                                  ("4 CRf R1 R2 follower", "helv", 7), ("5 Dimension E Is Measured", "helv", 7)):
+                pg.insert_text((50, y), t, fontname=font, fontsize=size)
+                y += 30
+            for k in range(30):
+                pg.insert_text((50, y + k * 12), "Body text paragraph line used to set the body font size here.", fontname="helv", fontsize=9)
+            d.save(pdf)
+            heads = [(1, 1, "Introduction", False), (20, 2, "Pin Description", False), (40, 3, "Electrical Specs", False),
+                     (60, 4, "CRf R1 R2 follower", False), (80, 5, "Dimension E Is Measured", False)]
+            self.assertEqual([h[1] for h in figures.confirm_chapters(pdf, heads)], [1, 2, 3])
+
+
 class FixTables(unittest.TestCase):
     def test_caption_row_moved_out_and_columns_kept(self):
         # 使用者回報「表 3-1 少了 2.0V／1.2V 那欄」：表名被放成 1 欄的表頭，其餘儲存格被 Markdown 丟掉
