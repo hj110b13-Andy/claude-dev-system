@@ -6,7 +6,52 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
-from doctrans_lib import check, common, makepdf  # noqa: E402
+from doctrans_lib import check, common, figures, makepdf  # noqa: E402
+
+
+class Vendors(unittest.TestCase):
+    """使用者：「幫我支援 TI、ST 這類其他廠牌的規格書格式。」——2026-12-07 用 LM317、TPS54331（TI）、STM32F103C8、LD1117（ST）實測的格式。"""
+
+    def test_ti_chapters_ignore_footer_page_numbers_and_pin_rows(self):
+        # TI 每頁頁尾「2 Submit Document Feedback Copyright ©…」的頁碼會排成 2、4、6… 的遞增串；腳位表「1 ADJUST」也像章
+        lines = ["LM317", "2 Applications", "x", "4 Device Comparison Table", "5 Pin Configuration and Functions", "1 ADJUST",
+                 "2 Submit Document Feedback Copyright © 2025 Texas Instruments Incorporated", "6 Specifications",
+                 "4 Submit Document Feedback Copyright © 2025 Texas Instruments Incorporated", "7 Detailed Description",
+                 "8 Application and Implementation", "9 Device and Documentation Support"]
+        nums = [h[1] for h in common.chapter_heads(lines)]
+        self.assertEqual(nums, [2, 4, 5, 6, 7, 8, 9])
+
+    def test_st_chapters_ignore_mhz_and_pin_labels(self):
+        lines = ["1 Introduction . . . . . 9", "1 Introduction", "2 Description", "8 MHz", "3 Pinouts and pin description",
+                 "32 PA11", "4 Memory mapping", "5 Electrical characteristics", "24 MHz, one wait state"]
+        self.assertEqual([h[1] for h in common.chapter_heads(lines)], [1, 2, 3, 4, 5])
+
+    def test_microchip_dot0_style_kept(self):
+        heads = common.chapter_heads(["1.0 INTRODUCTION", "2.0 PIN DESCRIPTION", "3.0 FUNCTIONAL DESCRIPTION"])
+        self.assertTrue(all(h[3] for h in heads))
+
+    def test_captions_and_noise(self):
+        for s, fid in (("FIGURE 3-1: TYPICAL", "3-1"), ("Figure 7-1. Functional Block Diagram", "7-1"), ("Figure 12. Clock tree", "12"), ("Figure 5: x", "5")):
+            self.assertEqual(common.CAP_FIG.match(s).group(1), fid)
+        self.assertEqual(common.CAP_TAB.match("Table 6-1. Absolute Maximum Ratings").group(1), "6-1")
+        import re
+        for s in ("DS5319 Rev 20 11/115", "DocID2572 Rev 38", "Product Folder Links: LM317", "DS00002335C-page 11", "11/115"):
+            self.assertTrue(re.search(common.NOISE_DEFAULT, s), s)
+        for s in ("10/100 MAC 1", "Reserved", "0.1 µF"):  # 圖裡的「10/100」曾被當成頁碼
+            self.assertFalse(re.search(common.NOISE_DEFAULT, s), s)
+
+    def test_section_heading_not_capacitor_label(self):
+        self.assertIsNone(figures.HEAD.match("0.1 F μ 10 F μ"))
+        self.assertEqual(figures.HEAD.match("3.4.5 802.1P PRIORITY").group(1), "3.4.5")  # Microchip 小節後面接數字
+
+    def test_table_caption_and_figure_marker_any_vendor(self):
+        out = makepdf.fix_tables("Table 5. Thermal data\n| a | b |\n| --- | --- |\n| 1 | 2 |")
+        self.assertIn("Thermal data\n\n| a | b |", out)
+        self.assertEqual(makepdf.normalize_figs("#### 圖 12：時脈樹\n\n```\nx\n```\n"), "[[FIG 12]]\n")
+        toc: list = []
+        html = makepdf.relevel("<h2>6 規格</h2><h3>6.1 絕對最大額定值</h3>", toc, dot0=False)
+        self.assertIn('<span class="num">6</span>', html)  # TI／ST 章號不加 .0
+        self.assertIn('<span class="num">3.0</span>', makepdf.relevel("<h2>3 功能說明</h2>", [], dot0=True))
 
 
 class FixTables(unittest.TestCase):
@@ -66,7 +111,8 @@ class Figures(unittest.TestCase):
 
 class Regions(unittest.TestCase):
     def test_auto_regions_chapters_and_kind(self):
-        lines = ["COVER", "1.0 Introduction ........ 4", "1.0 INTRODUCTION", "x", "4.0 REGISTER DESCRIPTIONS", "y", "8.0 RESET CIRCUIT"]
+        # 章號要依序遞增（最多跳一章）才算章——0.44.0 起為了排除 TI／ST 內文的「8 MHz」「1 ADJUST」
+        lines = ["COVER", "1.0 Introduction ........ 4", "1.0 INTRODUCTION", "x", "2.0 REGISTER DESCRIPTIONS", "y", "3.0 RESET CIRCUIT"]
         r = common.auto_regions(lines)
         self.assertEqual([(x["start"], x["kind"]) for x in r], [(1, "deep"), (3, "deep"), (5, "table"), (7, "deep")])
 

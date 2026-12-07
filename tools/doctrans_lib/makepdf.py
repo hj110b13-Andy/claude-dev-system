@@ -13,7 +13,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from .common import Doc
+from .common import FIG_ID, Doc
 from .figures import load_trans
 
 CHROME = [Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
@@ -99,7 +99,7 @@ def fix_tables(txt: str) -> str:
             j += 1
         body = [r for r in (split_row(l) for l in lines[i:j]) if not is_sep(r)]
         cap = None
-        if len(body) > 1 and len(body[0]) == 1 and re.match(r"^\**\s*表\s*\d+-\d+", body[0][0]):
+        if len(body) > 1 and len(body[0]) == 1 and re.match(r"^\**\s*表\s*" + FIG_ID, body[0][0]):
             cap, body = body[0][0].strip("* "), body[1:]
         n = max(len(r) for r in body) if body else 0
         if cap:
@@ -115,17 +115,18 @@ def fix_tables(txt: str) -> str:
 
 
 def normalize_figs(txt: str) -> str:
-    txt = re.sub(r"^(?:#{1,6}\s*|\*\*)圖\s*(\d+-\d+)[:：][^\n]*\n+(?:```.*?```\n?)?", r"[[FIG \1]]\n", txt, flags=re.S | re.M)
-    return re.sub(r"^>\s*說明[:：]\s*[（(]?略過圖\s*(\d+-\d+)[^\n]*$", r"[[FIG \1]]", txt, flags=re.M)
+    txt = re.sub(r"^(?:#{1,6}\s*|\*\*)圖\s*(" + FIG_ID + r")[:：][^\n]*\n+(?:```.*?```\n?)?", r"[[FIG \1]]\n", txt, flags=re.S | re.M)
+    return re.sub(r"^>\s*說明[:：]\s*[（(]?略過圖\s*(" + FIG_ID + r")[^\n]*$", r"[[FIG \1]]", txt, flags=re.M)
 
 
 def md_to_html(txt: str) -> str:
     import markdown  # 選用相依：pip install markdown
     txt = clean_latex(re.sub(r"<!--.*?-->", "", txt, flags=re.S))
     txt = normalize_figs(txt)
-    txt = re.sub(r"^(#{0,6}\s*\**\s*)TABLE\s+(\d+-\d+)\s*:", r"\1表 \2：", txt, flags=re.M)
+    # 英文表名統一成「表 X：」（Microchip「TABLE 4-14:」、TI「Table 6-1.」、ST「Table 5.」）
+    txt = re.sub(r"^(#{0,6}\s*\**\s*)(?:TABLE|Table)\s+(" + FIG_ID + r")\s*[.:]", r"\1表 \2：", txt, flags=re.M)
     txt = fix_tables(txt)
-    txt = re.sub(r"^#{0,6}\s*\**\s*(表\s*\d+-\d+)\s*[:：]\s*(.*?)\**\s*$",
+    txt = re.sub(r"^#{0,6}\s*\**\s*(表\s*" + FIG_ID + r")\s*[:：]\s*(.*?)\**\s*$",
                  lambda m: f'\n<p class="tcap"><span class="num">{m.group(1)}：</span>{m.group(2).strip("* ")}</p>\n', txt, flags=re.M)
     txt = re.sub(r"^(\s*>\s*)說明[:：]", r"\1**譯註：**", txt, flags=re.M)
     out = markdown.markdown(txt, extensions=["tables", "sane_lists"])
@@ -157,7 +158,7 @@ def check_cells(d: Doc, html: str) -> list[str]:
     for f in sorted(d.chunks.glob("*.md")):
         for c in table_cells(clean_latex(re.sub(r"<!--.*?-->", "", f.read_text(encoding="utf-8"), flags=re.S))):
             p = norm(H.unescape(re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", c)))
-            if p and p not in got and not re.match(r"^表\d+-\d+", p):
+            if p and p not in got and not re.match(r"^表" + FIG_ID, p):
                 lost.append(f"{f.stem}: {c[:40]}")
     return lost
 
@@ -166,14 +167,15 @@ def norm_num(n: str) -> str:
     return n[:-2] if n.endswith(".0") else n
 
 
-def relevel(html: str, toc: list) -> str:
+def relevel(html: str, toc: list, dot0: bool = True) -> str:
+    """dot0：章號顯示成「3.0」（Microchip）或「3」（TI、ST），照原書寫法（init 偵測後寫進 chapter_dot0）。"""
     def rep(m: re.Match) -> str:
         inner = m.group(2).strip()
         nm = re.match(r"^\s*(\d+(?:\.\d+)*)\.?\s+(.*)$", re.sub(r"<[^>]+>", "", inner), re.S)
         if not nm:
             return f'<h4 class="lx">{inner}</h4>'
         num, title = nm.group(1), nm.group(2)
-        num = num + ".0" if num.isdigit() else num
+        num = norm_num(num) + (".0" if dot0 and norm_num(num).isdigit() else "")
         depth = len(norm_num(num).split("."))
         anchor = "s" + norm_num(num).replace(".", "-")
         if depth <= 2:
@@ -240,14 +242,16 @@ def build(d: Doc) -> int:
                 body.append(md_to_html(txt))
     cover = re.split(r"^#+\s*目錄.*$", cover, maxsplit=1, flags=re.M)[0]
     toc: list = []
-    body_html, unplaced = insert_figures(d, relevel("\n".join(body), toc))
+    body_html, unplaced = insert_figures(d, relevel("\n".join(body), toc, d.cfg.get("chapter_dot0", True)))
     toc_html = "".join(f'<div class="t{dp}"><a href="#{a}">{H.escape(n)}　{H.escape(t)}</a></div>' for dp, n, t, a in toc)
     cfg = d.cfg
-    css = CSS.replace("{TITLE}", cfg.get("title", "")).replace("{COPY}", "原文 " + cfg.get("copyright", "")).replace("{DOCID}", cfg.get("doc_id", ""))
+    css = CSS.replace("size: letter", "size: " + cfg.get("page_size", "letter")).replace("{TITLE}", cfg.get("title", "")).replace("{COPY}", "原文 " + cfg.get("copyright", "")).replace("{DOCID}", cfg.get("doc_id", ""))
+    # 副標要中文才放（init 從原書抓到的是英文，例如 ST「Adjustable and fixed low drop…」；中文標題本來就在封面內容裡）
+    sub = cfg.get("subtitle", "") if any("一" <= ch <= "鿿" for ch in cfg.get("subtitle", "")) else ""
     warn = f'<div class="warn">尚未完成的段落：{"、".join(missing)}</div>' if missing else ""
     html = (f'<!DOCTYPE html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><title>{H.escape(cfg.get("title", ""))} 中文整理版</title>'
             f'<style>{css}</style></head><body><section class="cover"><div class="top">{H.escape(cfg.get("title", ""))}</div>'
-            f'<div class="sub">{H.escape(cfg.get("subtitle", ""))}</div>{warn}<div class="cols">{md_to_html(cover)}</div></section>'
+            f'<div class="sub">{H.escape(sub)}</div>{warn}<div class="cols">{md_to_html(cover)}</div></section>'
             f'<section class="toc"><h1>目錄</h1>{toc_html}</section>{body_html}</body></html>')
     name = cfg.get("output_name") or f"{cfg.get('title', 'doc').replace('/', '_')}_繁中整理"
     h, p = d.root / f"{name}.html", d.root / f"{name}.pdf"

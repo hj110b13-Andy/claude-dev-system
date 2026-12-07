@@ -24,8 +24,18 @@ DEFAULT_MODELS = {
     "review": ["gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"],
     "figure": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
 }
-TABLE_HINT = re.compile(r"REGISTER|ELECTRICAL|TIMING|PACKAGE|OPERATING|CHARACTERISTIC|RATINGS|APPENDIX|PRODUCT IDENT", re.I)
-CHAPTER = re.compile(r"^(\d+)\.0\s+([A-Z][A-Z0-9 ,/&()\-]+)$")
+TABLE_HINT = re.compile(r"REGISTER|ELECTRICAL|TIMING|PACKAG|OPERATING|CHARACTERISTIC|RATINGS|APPENDIX|PRODUCT IDENT|SPECIFICATION|"
+                        r"MECHANICAL|ORDER|REVISION|MEMORY MAP", re.I)
+# 圖表編號：Microchip「3-1」、TI「7-1」、ST「12」。圖說／表名：「FIGURE 3-1:」「Figure 7-1.」「Figure 12.」「Table 5:」
+FIG_ID = r"\d+(?:-\d+)?"
+CAP_FIG = re.compile(r"^(?:FIGURE|Figure)\s+(" + FIG_ID + r")\s*[.:]\s*(.*)", re.S)
+CAP_TAB = re.compile(r"^(?:TABLE|Table)\s+(" + FIG_ID + r")\s*[.:]\s*(.*)", re.S)
+DOT_LEADER = re.compile(r"\.\s?\.\s?\.")  # 目錄行的點線
+# 章：Microchip「3.0 FUNCTIONAL DESCRIPTION」、TI「6 Specifications」、ST「5  Electrical characteristics」
+CHAPTER = re.compile(r"^(\d{1,2})(\.0)?\s+([A-Z][A-Za-z][^|]{1,70})$")
+# 各廠牌頁首頁尾（另有 detect_noise 依重複次數自動找）
+NOISE_DEFAULT = (r"^(\?|©)\s*20\d\d.*page \d+\s*$|^(Product Folder Links|Submit Document Feedback)\b|^www\.\w+\.com\b|"
+                 r"^Copyright ©|\b(DS|DocID)\d+ Rev \d+|^\d+/\d+$|^DS\d+[A-Z]?-page \d+")
 
 
 class Doc:
@@ -49,15 +59,18 @@ class Doc:
     def models(self, kind: str) -> list[str]:
         return (self.cfg.get("models") or {}).get(kind) or DEFAULT_MODELS[kind]
 
+    def is_noise(self, line: str) -> bool:
+        s = line.strip()
+        return bool(s) and (s in set(self.cfg.get("noise_lines") or []) or s == self.cfg.get("title")
+                            or re.search(self.cfg.get("noise_regex") or NOISE_DEFAULT, s) is not None)
+
     def build_chunks(self) -> list[dict]:
-        """依 regions 切段；每段超過上限就在小節標題處切開。"""
+        """依 regions 切段；每段超過上限就在小節標題處切開。頁首頁尾（noise）先濾掉。"""
         lines = self.src.read_text(encoding="utf-8").splitlines()
-        noise = re.compile(self.cfg.get("noise_regex") or r"^(\?|©)\s*20\d\d.*page \d+\s*$")
-        title = self.cfg.get("title", "")
-        head = re.compile(r"^(\d+\.\d+(\.\d+)*|\d+\.0|TABLE \d+-\d+|FIGURE \d+-\d+)\s", re.I)
+        head = re.compile(r"^(\d+\.\d+(\.\d+)*|\d+\.0|(TABLE|Table|FIGURE|Figure) " + FIG_ID + r")\s")
         out = []
         for r in self.cfg["regions"]:
-            seg = [l for l in lines[r["start"] - 1:min(r["end"], len(lines))] if not noise.match(l.strip()) and l.strip() != title]
+            seg = [l for l in lines[r["start"] - 1:min(r["end"], len(lines))] if not self.is_noise(l)]
             lim = 14000 if r["kind"] == "deep" else 22000
             buf, size, part = [], 0, 1
             for l in seg:
@@ -73,18 +86,61 @@ class Doc:
         return out
 
 
+def chapter_heads(src_lines: list[str]) -> list[tuple[int, int, str, bool]]:
+    """找章標題：(行號, 章號, 標題, 是否「N.0」寫法)。
+    內文常有看起來像章標題的行（TI「1 ADJUST」、ST「8 MHz」「32 PA11」），所以只取「章號依序遞增」的最長一串
+    （允許跳號 1，因為雙欄封面常把第 1、3 章擠在同一行）；目錄行（點線、行尾頁碼）不算。"""
+    cand = []
+    for i, l in enumerate(src_lines):
+        s = re.sub(r"\s+", " ", l.strip())
+        m = CHAPTER.match(s)
+        if not m or DOT_LEADER.search(s) or re.search(r"\s\d+$", s) or re.search(NOISE_DEFAULT + r"|Copyright|Feedback|www\.", m.group(3)):
+            continue  # 目錄行、頁尾（TI 每頁「2 Submit Document Feedback Copyright ©…」的頁碼會排成遞增串）
+        title = m.group(3).strip()
+        if not re.search(r"[a-z]{3,}|[A-Z]{4,}", title) or re.fullmatch(r"[A-Z]?[a-z]?Hz.*|[A-Z]{1,3}\d.*", title):
+            continue  # 「8 MHz」「32 PA11」這類不是章
+        cand.append((i + 1, int(m.group(1)), title, bool(m.group(2))))
+    # 最長遞增鏈（章號差 1 或 2），長度相同取起始章號小的
+    def score(ch: list) -> float:  # 章數多優先；跳號扣分（頁碼串常是每次 +2）
+        return len(ch) - 0.6 * sum(1 for x, y in zip(ch, ch[1:]) if y[1] - x[1] == 2)
+    best: list = []
+    n = len(cand)
+    chain_from: list[list] = [[] for _ in range(n)]
+    for i in range(n - 1, -1, -1):
+        nxt = [chain_from[j] for j in range(i + 1, n) if 1 <= cand[j][1] - cand[i][1] <= 2 and cand[j][3] == cand[i][3]]
+        chain_from[i] = [cand[i]] + max(nxt, key=score, default=[])
+        if score(chain_from[i]) > score(best) or (score(chain_from[i]) == score(best) and best and cand[i][1] < best[0][1]):
+            best = chain_from[i]
+    return best if len(best) >= 3 else []
+
+
 def auto_regions(src_lines: list[str]) -> list[dict]:
-    """依「N.0 標題」章節自動分區；表格為主的章（暫存器、電氣特性、時序、封裝、附錄）用 table，其餘 deep。
-    第一個章節之前（封面特色、目錄）另成一區 deep。目錄行（含 ....）不算章節。"""
-    heads = [(i + 1, m.group(1), m.group(2).strip()) for i, l in enumerate(src_lines)
-             if (m := CHAPTER.match(l.strip())) and "...." not in l]
+    """依章自動分區；表格為主的章（暫存器、電氣特性、規格、時序、封裝、附錄…）用 table，其餘 deep。
+    第一章之前（封面特色、目錄）另成一區 deep。"""
+    heads = chapter_heads(src_lines)
     regions = []
     if heads and heads[0][0] > 1:
         regions.append({"start": 1, "end": heads[0][0] - 1, "name": "封面特色與目錄", "kind": "deep"})
-    for k, (ln, num, t) in enumerate(heads):
+    for k, (ln, num, t, _) in enumerate(heads):
         end = heads[k + 1][0] - 1 if k + 1 < len(heads) else 999999
-        regions.append({"start": ln, "end": end, "name": f"第 {num} 章 {t.title()}", "kind": "table" if TABLE_HINT.search(t) else "deep"})
+        regions.append({"start": ln, "end": end, "name": f"第 {num} 章 {t if t != t.upper() else t.title()}",
+                        "kind": "table" if TABLE_HINT.search(t) else "deep"})
+    if not regions:
+        regions = [{"start": 1, "end": 999999, "name": "全文", "kind": "deep"}]
     return regions
+
+
+def detect_noise(src_lines: list[str], title: str, pages: int) -> list[str]:
+    """頁首頁尾：重複出現（≥ 頁數的 15%，至少 4 次）且含型號、網址、文件編號或頁碼的短行。
+    只看這些特徵，不會把「Reserved」「Symbol」這類重複的內文當成雜訊。"""
+    from collections import Counter
+    c = Counter(l.strip() for l in src_lines if 2 < len(l.strip()) < 120 and not l.strip().startswith("|"))
+    key = re.escape(re.split(r"[ ,/]", title)[0]) if title else "^$"
+    out = []
+    for s, n in c.items():
+        if n >= max(4, int(pages * 0.15)) and (re.search(key, s) or re.search(r"www\.|Rev \d|page \d|\d+/\d+$|©|Product Folder", s)):
+            out.append(s)
+    return sorted(out)
 
 
 def load_key() -> str:

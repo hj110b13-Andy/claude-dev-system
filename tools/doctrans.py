@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from doctrans_lib.common import Doc, auto_regions  # noqa: E402
+from doctrans_lib.common import Doc, auto_regions, chapter_heads, detect_noise  # noqa: E402
 
 
 def check_env() -> int:
@@ -57,14 +57,54 @@ def init(a) -> int:
     # -X utf8：不加的話 Windows 會用系統碼頁（cp950）寫檔（2026-12-03 實際踩到）
     subprocess.run([sys.executable, "-X", "utf8", "-m", "markitdown", str(pdf), "-o", str(src)], check=True)
     lines = src.read_text(encoding="utf-8").splitlines()
-    title = a.title or next((l.strip() for l in lines[:40] if re.fullmatch(r"[A-Z0-9][A-Z0-9/\-]{4,}", l.strip())), pdf.stem)
-    doc_id = a.doc_id or (m.group(1) if (m := re.search(r"\b(DS\d{6,}[A-Z]?)\b", "\n".join(lines))) else "")
-    cfg = {"pdf": str(pdf), "title": title, "subtitle": a.subtitle or "", "doc_id": doc_id,
-           "copyright": a.copyright or "", "product": a.product or title, "content_width": 488,
+    text = "\n".join(lines)
+    meta = pdf_meta(pdf)
+    title = a.title or meta.get("title") or next((l.strip() for l in lines[:40] if re.fullmatch(r"[A-Z0-9][A-Z0-9/\-]{4,}", l.strip())), pdf.stem)
+    # 文件編號：Microchip「DS00002335C」、ST「DS5319」「DocID2572」、TI「SLVS044Z – 日期」
+    doc_id = a.doc_id or next((m.group(1) for pat in (r"\b(DS\d{6,}[A-Z]?)\b", r"\b([A-Z]{4}\d{3}[A-Z]?)\s+[–-]\s+[A-Z]{3,}", r"\b(DS\d{4,5}|DocID\d{4,6})\s+Rev\b")
+                               if (m := re.search(pat, text))), "")
+    # 版權：「© 2025 Texas Instruments Incorporated」「© 2023 STMicroelectronics」；Microchip 轉文字後 © 會掉（「2017-2021 Microchip Technology Inc.」）
+    cr = a.copyright or (("© " + m.group(1).strip()) if (m := re.search(
+        r"(?:©\s*)?(\d{4}(?:\s*[-–]\s*\d{4})?\s+(?:[A-Z][\w.,]*\s+){0,4}?(?:Inc\.|Incorporated|STMicroelectronics|Ltd\.?|N\.V\.|AG))", text)) else "")
+    heads = chapter_heads(lines)
+    cfg = {"pdf": str(pdf), "title": title, "subtitle": a.subtitle or meta.get("subtitle", ""), "doc_id": doc_id,
+           "copyright": cr, "product": a.product or (f"{title}（{meta['subtitle']}）" if meta.get("subtitle") else title),
+           "page_size": meta.get("page_size", "letter"), "content_width": meta.get("content_width", 488),
+           "chapter_dot0": bool(heads and heads[0][3]),
+           "noise_lines": detect_noise(lines, title, meta.get("pages", 50)),
            "regions": auto_regions(lines), "fig_fixes": {"labels": {}, "titles": {}, "words": []}}
     (root / "doctrans.json").write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"[init] {root / 'doctrans.json'}：{len(cfg['regions'])} 區；請確認 title／subtitle／product 與 regions 的 kind（deep＝語意整理、table＝表格為主）")
+    print(f"[init] {root / 'doctrans.json'}：型號 {title}｜文件 {doc_id or '（未偵測到）'}｜{cfg['page_size']}｜{len(cfg['regions'])} 區"
+          f"｜頁首頁尾 {len(cfg['noise_lines'])} 種")
+    print("  請確認 title／subtitle／product 與 regions 的 kind（deep＝語意整理、table＝表格為主）")
     return 0
+
+
+def pdf_meta(pdf: Path) -> dict:
+    """首頁最大字＝型號（TI 是「LM317 3-Pin Adjustable Regulator」→ 型號＋副標）、紙張大小、內文寬度、頁數。沒裝 pymupdf 就回空。"""
+    try:
+        import pymupdf
+    except ImportError:
+        return {}
+    d = pymupdf.open(pdf)
+    p0 = d[0]
+    spans = sorted(((s["size"], s["text"].strip()) for b in p0.get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]
+                    if s["text"].strip()), reverse=True)
+    out: dict = {"pages": d.page_count}
+    if spans:
+        big = spans[0][1]
+        m = re.match(r"^([A-Z0-9][A-Za-z0-9/\-]{3,}(?:/[A-Za-z0-9\-]+)*)\s+(.+)$", big)
+        out["title"], sub = (m.group(1), m.group(2)) if m else (big, "")
+        if not sub:  # ST：副標是第二大的字（「Medium-density performance line …」）
+            sub = next((t for s, t in spans[1:] if s < spans[0][0] - 1 and len(t) > 15 and t != big), "")
+        out["subtitle"] = sub
+    w, h = p0.rect.width, p0.rect.height
+    out["page_size"] = "A4" if abs(w - 595) < 5 and abs(h - 842) < 5 else "letter"
+    xs = [b[0] for p in list(d)[1:6] for b in p.get_text("blocks") if len(b[4]) > 80]
+    xe = [b[2] for p in list(d)[1:6] for b in p.get_text("blocks") if len(b[4]) > 80]
+    if xs and xe:
+        out["content_width"] = round(sorted(xe)[len(xe) * 9 // 10] - sorted(xs)[len(xs) // 10])
+    return out
 
 
 def main(argv=None) -> int:

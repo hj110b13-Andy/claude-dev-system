@@ -10,7 +10,7 @@ import json
 import re
 import time
 
-from .common import Doc, call_chain, load_key
+from .common import FIG_ID, Doc, call_chain, load_key
 
 RPROMPT = """你是資深硬體工程師，負責審閱規格書譯文。以下是 {product} 規格書同一段的英文原文與台灣繁中譯文（譯文是語意整理版，允許改寫語序、加「譯註／說明」）。
 只找「意思與原文不符」：數值或單位錯、方向弄反（輸入／輸出、傳送／接收、致能／禁能、1／0）、R/W 或預設值錯、腳位／暫存器／位元對應錯、漏掉影響設計的條件、名詞誤譯（例如 Tray 譯成管裝、bit 與 byte 混用）。
@@ -104,7 +104,8 @@ def norm(s: str) -> str:
 
 
 def items(text: str) -> dict[str, set[str]]:
-    t = re.sub(r"FIGURE \d+-\d+:.*?(?=\n\d+\.\d+|\nTABLE|\Z)", "", text, flags=re.S)
+    # 原文圖說後面是圖轉出的零散文字，不比（各廠牌：「FIGURE 3-1:」「Figure 7-1.」「Figure 12.」）
+    t = re.sub(r"(?:FIGURE|Figure) " + FIG_ID + r"\s*[.:].*?(?=\n\d+\.\d+|\n(?:TABLE|Table) |\Z)", "", text, flags=re.S)
     return {"章節": set(SEC.findall(t)),
             "數值": {f"{a}{b}" for a, b in NUM_UNIT.findall(t)},
             "十六進位": {h.lower() for h in HEX.findall(t)},

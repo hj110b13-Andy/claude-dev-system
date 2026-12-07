@@ -31,3 +31,14 @@ description: 使用者要把英文 PDF（規格書、datasheet、技術手冊）
 - 排版：表名在表格第一列或沒空行 → 整欄或整張表消失（fix_tables）；LaTeX `\_`、`\sim`、`$|x|$` 切錯欄（clean_latex 在 fix_tables 前）；分組列橫跨整列。
 - 檢查兩道都要：verify 抓到「175-186 寫成 17-186」；只有 review 抓得到「Tray 譯成管裝」這類數字沒變的意思錯。bit 與 byte 分開比對。
 - 回答使用者「內容都正確嗎」時照實說：自動比對只保證數字／編號，語意要靠審閱，設計時用到的章節對照原文。
+
+## 支援的廠牌格式（2026-12-07 實測 Microchip KSZ8863、TI LM317／TPS54331、ST STM32F103C8／LD1117）
+
+| | 章 | 圖說／表名 | 圖說位置 | 頁首頁尾 |
+|---|---|---|---|---|
+| Microchip | `3.0 TITLE` | `FIGURE 3-1:`／`TABLE 3-1:` | 圖上方（有外框） | `DS…-page N` |
+| TI | `6 Specifications` | `Figure 7-1.`／`Table 6-1.` | 圖**下方**、常左右並排 | `Product Folder Links`、`SLVS… – 日期 www.ti.com` |
+| ST | `5 Electrical characteristics` | `Figure 12.`／`Table 5.` | 圖上方 | `DS5319 Rev 20 11/115`、`DocID… Rev …`、章名＋型號 |
+
+- 自動判斷：章＝章號依序遞增（最多跳一章）的最長一串（排除 TI 頁尾頁碼、`1 ADJUST`、ST `8 MHz`）；圖說位置＝全書投票，打平時依廠牌（TI／ADI／NXP 在下）；型號、副標、文件編號、版權、A4／Letter、章號是否帶 `.0` 都在 `init` 寫進 `doctrans.json`，不對就手改（`fig_caption` 可強制 above／below）。
+- 限制：雙欄封面的章（TI 第 1、3 章）、只出現在目錄的章（LD1117 第 2、5 章）抓不到，內容會併進前一區照樣翻；其他廠牌（ADI、NXP、Infineon…）沒實測過，`init` 後先看 regions 與 `figures` 總覽再跑全文。
