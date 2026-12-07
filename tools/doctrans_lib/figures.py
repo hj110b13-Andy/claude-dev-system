@@ -101,7 +101,11 @@ def find_region(page, cap_rect, side: str = "above", body: float = 9.0):
     cy = (cap_rect.y0 + cap_rect.y1) / 2
     side_by_side = any(CAP.match(b["text"]) and abs((b["rect"][1] + b["rect"][3]) / 2 - cy) < 45
                        and abs(b["rect"][0] - cap_rect.x0) > W * 0.25 for b in blocks)
-    if side_by_side:
+    # 雙欄排版（ADI）：這頁的內文段落大多不到半頁寬，且圖說也只在一欄裡 → 只取圖說那一欄（另一欄的內文不能當邊界）
+    paras = [b for b in blocks if len(b["text"]) >= 80]
+    two_col = len(paras) >= 3 and sum(1 for b in paras if (b["rect"][2] - b["rect"][0]) < W * 0.5) >= len(paras) * 0.7
+    centered = abs((cap_rect.x0 + cap_rect.x1) / 2 - W / 2) < W * 0.08  # 置中圖說＝跨兩欄的整頁寬圖（ADI 圖 1）
+    if side_by_side or (two_col and not centered and cap_rect.width < W * 0.5 and (cap_rect.x1 < W * 0.55 or cap_rect.x0 > W * 0.45)):
         mid = (cap_rect.x0 + cap_rect.x1) / 2
         x_lo, x_hi = (0, W / 2 + 10) if mid < W / 2 else (W / 2 - 10, W)
     else:
@@ -158,7 +162,10 @@ def caption_side(pdf) -> str:
     pm = _pymupdf()
     up = down = 0
     for p in pdf:
-        g = [d["rect"] for d in p.get_drawings() if d["rect"].width > 3 or d["rect"].height > 3] + [pm.Rect(i["bbox"]) for i in p.get_image_info()]
+        # 細長的分隔線不算（NXP 每個圖說正下方都有一條橫線，曾讓投票 2:33 判反，2026-12-07 PCA9685）
+        W = p.rect.width
+        g = [d["rect"] for d in p.get_drawings() if (d["rect"].width > 3 or d["rect"].height > 3)
+             and not (d["rect"].height < 2.5 and d["rect"].width > W * 0.3)] + [pm.Rect(i["bbox"]) for i in p.get_image_info()]
         for b in p.get_text("blocks"):
             s = b[4].strip()
             if not CAP.match(s) or DOT_LEADER.search(s):
@@ -215,6 +222,25 @@ def group_labels(page, reg) -> list[dict]:
             for g in groups if re.search(r"[A-Za-z]{2,}", g["text"])]
 
 
+def caption_rect(page, b):
+    """圖說的實際範圍＝以「Figure N」開頭的那一行＋它下面同字級的接續行。
+    PDF 有時把圖裡最後一列標籤和圖說放在同一個文字區塊（ADI 圖 3 的 SCLK 列），用整個區塊會把圖從中間切斷。"""
+    pm = _pymupdf()
+    lines = [ln for blk in page.get_text("dict", clip=pm.Rect(b[:4]) + (-1, -1, 1, 1))["blocks"] for ln in blk.get("lines", [])]
+    texts = [(" ".join(s["text"] for s in ln["spans"]).strip(), ln) for ln in lines]
+    i = next((k for k, (t, _) in enumerate(texts) if CAP.match(t)), None)
+    if i is None:
+        return None
+    first = texts[i][1]
+    size = max((s["size"] for s in first["spans"]), default=0)
+    r = pm.Rect(first["bbox"])
+    for t, ln in texts[i + 1:i + 4]:
+        lr = pm.Rect(ln["bbox"])
+        if t and 0 <= lr.y0 - r.y1 < size * 0.9 and abs(max((s["size"] for s in ln["spans"]), default=0) - size) < 0.6:
+            r |= lr
+    return r
+
+
 def scan(d: Doc) -> int:
     pm = _pymupdf()
     d.figs.mkdir(exist_ok=True)
@@ -231,7 +257,7 @@ def scan(d: Doc) -> int:
             if not m or DOT_LEADER.search(s) or m.group(1) in seen:
                 continue  # 圖目錄（點線）與重複出現的同一圖號（續頁）跳過
             seen.add(m.group(1))
-            cap = pm.Rect(b[:4])
+            cap = caption_rect(page, b) or pm.Rect(b[:4])
             title = " ".join(m.group(2).split())
             if not title:
                 same = [x for x in blocks if abs(x[1] - b[1]) < 3 and x[0] > b[2]]

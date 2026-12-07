@@ -54,6 +54,40 @@ class Vendors(unittest.TestCase):
         self.assertIn('<span class="num">3.0</span>', makepdf.relevel("<h2>3 功能說明</h2>", [], dot0=True))
 
 
+class VendorsAdiNxp(unittest.TestCase):
+    """使用者：「也幫我支援 ADI、NXP 的規格書格式」——2026-12-07 用 ADI ADXL345、NXP PCA9685 實測。"""
+
+    def test_outline_chapters_unnumbered_adi_and_nxp_contents_skipped(self):
+        # ADI 章沒有編號，靠 PDF 書籤；NXP 把目錄放最後「22. Contents」要排除；TI 雙欄封面「1 Features 3 Description」擠一行
+        lines = ["ADXL345", "FEATURES GENERAL DESCRIPTION", "x", "TABLE OF CONTENTS", "Specifications ..... 3",
+                 "SPECIFICATIONS", "y", "THEORY OF OPERATION", "z", "REGISTER MAP", "w", "Contents"]
+        toc = [[1, "FEATURES", 1], [1, "TABLE OF CONTENTS", 2], [1, "SPECIFICATIONS", 3], [2, "Sub", 3],
+               [1, "THEORY OF OPERATION", 5], [1, "REGISTER MAP", 9], [1, "22. Contents", 30]]
+        heads = common.outline_heads(toc, lines)
+        self.assertEqual([(h[0], h[1], h[2]) for h in heads],
+                         [(2, None, "FEATURES"), (6, None, "SPECIFICATIONS"), (8, None, "THEORY OF OPERATION"), (10, None, "REGISTER MAP")])
+        regs = common.auto_regions(lines, toc)
+        self.assertEqual([r["name"] for r in regs], ["封面特色與目錄", "Features", "Specifications", "Theory Of Operation", "Register Map"])
+        self.assertEqual([r["kind"] for r in regs][2], "table")
+
+    def test_nxp_formats(self):
+        self.assertEqual(common.CAP_FIG.match("Fig 1. Block diagram of PCA9685").group(1), "1")
+        heads = common.chapter_heads(["1. General description", "2. Features and benefits", "3. Applications"])
+        self.assertEqual([h[1] for h in heads], [1, 2, 3])
+        self.assertFalse(any(h[3] for h in heads))  # 「1.」不是 Microchip 的「1.0」
+        import re
+        for s in ("Product data sheet Rev. 4 — 16 April 2015 2 of 52", "Rev. 0 | Page 2 of 24",
+                  "All information provided in this document is subject to legal disclaimers."):
+            self.assertTrue(re.search(common.NOISE_DEFAULT, s), s)
+
+    def test_header_on_most_pages_is_noise(self):
+        # NXP 每頁頁首「NXP Semiconductors」「16-channel, 12-bit PWM … controller」不含型號，靠出現在六成以上頁面判斷
+        lines = ["NXP Semiconductors"] * 40 + ["16-channel, 12-bit PWM Fm+ I2C-bus LED controller"] * 40 + ["Reserved"] * 10
+        noise = common.detect_noise(lines, "PCA9685", 52)
+        self.assertIn("NXP Semiconductors", noise)
+        self.assertNotIn("Reserved", noise)
+
+
 class FixTables(unittest.TestCase):
     def test_caption_row_moved_out_and_columns_kept(self):
         # 使用者回報「表 3-1 少了 2.0V／1.2V 那欄」：表名被放成 1 欄的表頭，其餘儲存格被 Markdown 丟掉

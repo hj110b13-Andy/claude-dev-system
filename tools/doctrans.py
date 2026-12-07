@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from doctrans_lib.common import Doc, auto_regions, chapter_heads, detect_noise  # noqa: E402
+from doctrans_lib.common import Doc, auto_regions, chapter_heads, detect_noise, outline_heads  # noqa: E402
 
 
 def check_env() -> int:
@@ -66,18 +66,25 @@ def init(a) -> int:
     # 版權：「© 2025 Texas Instruments Incorporated」「© 2023 STMicroelectronics」；Microchip 轉文字後 © 會掉（「2017-2021 Microchip Technology Inc.」）
     cr = a.copyright or (("© " + m.group(1).strip()) if (m := re.search(
         r"(?:©\s*)?(\d{4}(?:\s*[-–]\s*\d{4})?\s+(?:[A-Z][\w.,]*\s+){0,4}?(?:Inc\.|Incorporated|STMicroelectronics|Ltd\.?|N\.V\.|AG))", text)) else "")
-    heads = chapter_heads(lines)
+    if not cr and (m := re.search(r"©\s*((?:[A-Z][\w.,]*\s+){1,4}\d{4})", text)):  # NXP「© NXP Semiconductors N.V. 2015」公司在年份前
+        cr = "© " + m.group(1).strip()
+    toc = meta.get("toc") or []
+    heads = outline_heads(toc, lines) if toc else []
+    heads = heads if len(heads) >= 3 else chapter_heads(lines)
     cfg = {"pdf": str(pdf), "title": title, "subtitle": a.subtitle or meta.get("subtitle", ""), "doc_id": doc_id,
            "copyright": cr, "product": a.product or (f"{title}（{meta['subtitle']}）" if meta.get("subtitle") else title),
            "page_size": meta.get("page_size", "letter"), "content_width": meta.get("content_width", 488),
            "chapter_dot0": bool(heads and heads[0][3]),
            "noise_lines": detect_noise(lines, title, meta.get("pages", 50)),
-           "regions": auto_regions(lines), "fig_fixes": {"labels": {}, "titles": {}, "words": []}}
+           "regions": auto_regions(lines, toc), "fig_fixes": {"labels": {}, "titles": {}, "words": []}}
     (root / "doctrans.json").write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"[init] {root / 'doctrans.json'}：型號 {title}｜文件 {doc_id or '（未偵測到）'}｜{cfg['page_size']}｜{len(cfg['regions'])} 區"
           f"｜頁首頁尾 {len(cfg['noise_lines'])} 種")
     print("  請確認 title／subtitle／product 與 regions 的 kind（deep＝語意整理、table＝表格為主）")
     return 0
+
+
+CHAPTER_LIKE = re.compile(r"^\d{1,2}(\.\d+)*\.?\s+[A-Z]")  # 「1. General description」「2 Applications」
 
 
 def pdf_meta(pdf: Path) -> dict:
@@ -90,13 +97,28 @@ def pdf_meta(pdf: Path) -> dict:
     p0 = d[0]
     spans = sorted(((s["size"], s["text"].strip()) for b in p0.get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]
                     if s["text"].strip()), reverse=True)
-    out: dict = {"pages": d.page_count}
+    out: dict = {"pages": d.page_count, "toc": d.get_toc()}
+    # 型號要像料號（有英文也有數字、至少 4 字）：ADI 首頁最大字是量程單位「g」（±16 g），不能直接取最大字
+    partlike = [x for x in spans if re.match(r"^[A-Z][A-Za-z0-9/\-]*\d[A-Za-z0-9/\-]*", x[1]) and len(x[1].split()[0]) >= 4]
+    if partlike and partlike[0][0] >= spans[0][0] - 8:
+        spans = partlike + [x for x in spans if x not in partlike]
     if spans:
         big = spans[0][1]
         m = re.match(r"^([A-Z0-9][A-Za-z0-9/\-]{3,}(?:/[A-Za-z0-9\-]+)*)\s+(.+)$", big)
         out["title"], sub = (m.group(1), m.group(2)) if m else (big, "")
-        if not sub:  # ST：副標是第二大的字（「Medium-density performance line …」）
-            sub = next((t for s, t in spans[1:] if s < spans[0][0] - 1 and len(t) > 15 and t != big), "")
+        if not sub:
+            # 副標＝首頁上方 1/4、字級 ≥12.5、不是型號也不是章標題的各行，依位置接起來
+            # （NXP「16-channel, 12-bit PWM … controller」、ADI「3-Axis, ±2 g… Digital Accelerometer」、ST「Medium-density performance line …」）；
+            # 只取第二大字會抓到內文（NXP「PCA9685. It is HIGH for…」，2026-12-07）
+            rows = []
+            for b in p0.get_text("dict")["blocks"]:
+                for ln in b.get("lines", []):
+                    t = " ".join(s["text"].strip() for s in ln["spans"] if s["text"].strip())
+                    sz = max((s["size"] for s in ln["spans"]), default=0)
+                    if (t and sz >= 12.5 and ln["bbox"][1] < p0.rect.height * 0.25 and out["title"] not in t
+                            and not CHAPTER_LIKE.match(t) and not re.match(r"^(Features|Datasheet|Data Sheet|FEATURES|Description|DESCRIPTION)\b", t)):
+                        rows.append((ln["bbox"][1], t))
+            sub = re.sub(r"\s+", " ", " ".join(t for _, t in sorted(rows))).strip()
         out["subtitle"] = sub
     w, h = p0.rect.width, p0.rect.height
     out["page_size"] = "A4" if abs(w - 595) < 5 and abs(h - 842) < 5 else "letter"

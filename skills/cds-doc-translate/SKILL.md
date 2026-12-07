@@ -32,13 +32,17 @@ description: 使用者要把英文 PDF（規格書、datasheet、技術手冊）
 - 檢查兩道都要：verify 抓到「175-186 寫成 17-186」；只有 review 抓得到「Tray 譯成管裝」這類數字沒變的意思錯。bit 與 byte 分開比對。
 - 回答使用者「內容都正確嗎」時照實說：自動比對只保證數字／編號，語意要靠審閱，設計時用到的章節對照原文。
 
-## 支援的廠牌格式（2026-12-07 實測 Microchip KSZ8863、TI LM317／TPS54331、ST STM32F103C8／LD1117）
+## 支援的廠牌格式（2026-12-07 實測 Microchip KSZ8863、TI LM317／TPS54331、ST STM32F103C8／LD1117、ADI ADXL345、NXP PCA9685）
 
 | | 章 | 圖說／表名 | 圖說位置 | 頁首頁尾 |
 |---|---|---|---|---|
 | Microchip | `3.0 TITLE` | `FIGURE 3-1:`／`TABLE 3-1:` | 圖上方（有外框） | `DS…-page N` |
 | TI | `6 Specifications` | `Figure 7-1.`／`Table 6-1.` | 圖**下方**、常左右並排 | `Product Folder Links`、`SLVS… – 日期 www.ti.com` |
 | ST | `5 Electrical characteristics` | `Figure 12.`／`Table 5.` | 圖上方 | `DS5319 Rev 20 11/115`、`DocID… Rev …`、章名＋型號 |
+| ADI | **沒有編號**（`SPECIFICATIONS`） | `Figure 3.`／`Table 9.` | 圖**下方**、雙欄排版 | `Rev. 0 \| Page 2 of 24` |
+| NXP | `1. General description` | `Fig 1.`／`Table 5.` | 圖**下方**（圖說下有分隔線） | `Rev. 4 — 日期 N of 52`、`legal disclaimers`、每頁頁首 |
 
-- 自動判斷：章＝章號依序遞增（最多跳一章）的最長一串（排除 TI 頁尾頁碼、`1 ADJUST`、ST `8 MHz`）；圖說位置＝全書投票，打平時依廠牌（TI／ADI／NXP 在下）；型號、副標、文件編號、版權、A4／Letter、章號是否帶 `.0` 都在 `init` 寫進 `doctrans.json`，不對就手改（`fig_caption` 可強制 above／below）。
-- 限制：雙欄封面的章（TI 第 1、3 章）、只出現在目錄的章（LD1117 第 2、5 章）抓不到，內容會併進前一區照樣翻；其他廠牌（ADI、NXP、Infineon…）沒實測過，`init` 後先看 regions 與 `figures` 總覽再跑全文。
+- 分章優先用 **PDF 書籤第一層**（七份都有，ADI 沒編號的章、TI 雙欄封面的第 1、3 章、LD1117 只在目錄的章都靠它抓到）；沒有書籤或對到不到 3 章才用文字偵測（章號依序遞增、最多跳一章的最長一串，排除 TI 頁尾頁碼、`1 ADJUST`、ST `8 MHz`）。
+- 圖說位置＝全書最近距離投票（細長分隔線不算），打平時依廠牌（TI／ADI／NXP 在下）；雙欄頁（ADI）只取圖說那一欄，置中圖說＝跨欄整頁圖；圖說範圍以「Figure N」那一行為準（ADI 會把圖裡最後一列標籤和圖說放同一區塊）。
+- `init` 自動寫進 `doctrans.json`：型號（首頁像料號的最大字，ADI 最大字是「g」）、副標（首頁上方 1/4、字級 ≥12.5 的非章標題行）、文件編號、版權（含 NXP「© 公司 年份」）、A4／Letter、章號是否帶 `.0`、頁首頁尾（含出現在六成以上頁面的短行）。不對就手改（`fig_caption` 可強制 above／below）。
+- 限制：ADI 的章沒編號，圖靠譯文裡的 `[[FIG N]]` 標記放回（沒標記的圖找不到所屬小節）；其他廠牌（Infineon、Renesas、onsemi…）沒實測過，`init` 後先看 regions 與 `figures` 總覽再跑全文。

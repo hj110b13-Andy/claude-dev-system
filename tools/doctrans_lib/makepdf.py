@@ -51,6 +51,7 @@ p.tcap .num, .fig .cap .num { min-width: 70pt; }
 .cover .warn { margin: 6pt 0; padding: 4pt 6pt; border: 0.8pt solid #c60; font-size: 8pt; }
 .cover .cols { column-count: 2; column-gap: 22pt; font-size: 8.6pt; }
 .cover .cols h2, .cover .cols h3, .cover .cols h4 { font-size: 10.5pt; margin: 6pt 0 3pt; break-after: avoid; }
+.cover .cols h1 { column-span: all; font-size: 14pt; margin: 4pt 0 8pt; }
 .toc { break-before: page; } .toc h1 { font-size: 12.5pt; } .toc a { color: #000; text-decoration: none; }
 .toc .t1 { font-weight: bold; margin-top: 4pt; } .toc .t2 { padding-left: 18pt; }
 """

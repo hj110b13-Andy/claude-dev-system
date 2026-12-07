@@ -26,16 +26,19 @@ DEFAULT_MODELS = {
 }
 TABLE_HINT = re.compile(r"REGISTER|ELECTRICAL|TIMING|PACKAG|OPERATING|CHARACTERISTIC|RATINGS|APPENDIX|PRODUCT IDENT|SPECIFICATION|"
                         r"MECHANICAL|ORDER|REVISION|MEMORY MAP", re.I)
-# 圖表編號：Microchip「3-1」、TI「7-1」、ST「12」。圖說／表名：「FIGURE 3-1:」「Figure 7-1.」「Figure 12.」「Table 5:」
+# 圖表編號：Microchip「3-1」、TI「7-1」、ST／ADI／NXP「12」。
+# 圖說：「FIGURE 3-1:」「Figure 7-1.」「Figure 12.」、NXP「Fig 1.」；表名：「TABLE 3-1:」「Table 6-1.」「Table 5.」
 FIG_ID = r"\d+(?:-\d+)?"
-CAP_FIG = re.compile(r"^(?:FIGURE|Figure)\s+(" + FIG_ID + r")\s*[.:]\s*(.*)", re.S)
+CAP_FIG = re.compile(r"^(?:FIGURE|Figure|Fig\.?)\s+(" + FIG_ID + r")\s*[.:]\s*(.*)", re.S)
 CAP_TAB = re.compile(r"^(?:TABLE|Table)\s+(" + FIG_ID + r")\s*[.:]\s*(.*)", re.S)
 DOT_LEADER = re.compile(r"\.\s?\.\s?\.")  # 目錄行的點線
-# 章：Microchip「3.0 FUNCTIONAL DESCRIPTION」、TI「6 Specifications」、ST「5  Electrical characteristics」
-CHAPTER = re.compile(r"^(\d{1,2})(\.0)?\s+([A-Z][A-Za-z][^|]{1,70})$")
+# 章：Microchip「3.0 FUNCTIONAL DESCRIPTION」、TI「6 Specifications」、ST「5  Electrical characteristics」、NXP「1. General description」
+# ADI 的章沒有編號（「SPECIFICATIONS」），靠 PDF 書籤（outline_heads）
+CHAPTER = re.compile(r"^(\d{1,2})(\.0|\.)?\s+([A-Z][A-Za-z][^|]{1,70})$")
 # 各廠牌頁首頁尾（另有 detect_noise 依重複次數自動找）
 NOISE_DEFAULT = (r"^(\?|©)\s*20\d\d.*page \d+\s*$|^(Product Folder Links|Submit Document Feedback)\b|^www\.\w+\.com\b|"
-                 r"^Copyright ©|\b(DS|DocID)\d+ Rev \d+|^\d+/\d+$|^DS\d+[A-Z]?-page \d+")
+                 r"^Copyright ©|\b(DS|DocID)\d+ Rev \d+|^\d+/\d+$|^DS\d+[A-Z]?-page \d+|"
+                 r"Rev\. ?\w+ \| Page \d+ of \d+|\bRev\. \d+ — .*\b\d+ of \d+$|subject to legal disclaimers|^© NXP")
 
 
 class Doc:
@@ -99,7 +102,7 @@ def chapter_heads(src_lines: list[str]) -> list[tuple[int, int, str, bool]]:
         title = m.group(3).strip()
         if not re.search(r"[a-z]{3,}|[A-Z]{4,}", title) or re.fullmatch(r"[A-Z]?[a-z]?Hz.*|[A-Z]{1,3}\d.*", title):
             continue  # 「8 MHz」「32 PA11」這類不是章
-        cand.append((i + 1, int(m.group(1)), title, bool(m.group(2))))
+        cand.append((i + 1, int(m.group(1)), title, m.group(2) == ".0"))  # 只有「3.0」算 dot0；NXP「1.」不算
     # 最長遞增鏈（章號差 1 或 2），長度相同取起始章號小的
     def score(ch: list) -> float:  # 章數多優先；跳號扣分（頁碼串常是每次 +2）
         return len(ch) - 0.6 * sum(1 for x, y in zip(ch, ch[1:]) if y[1] - x[1] == 2)
@@ -114,16 +117,49 @@ def chapter_heads(src_lines: list[str]) -> list[tuple[int, int, str, bool]]:
     return best if len(best) >= 3 else []
 
 
-def auto_regions(src_lines: list[str]) -> list[dict]:
+# 書籤裡不是章的項目：目錄（NXP 放在最後「22. Contents」）、單張表或圖（ST「Table 1. Device summary」）
+SKIP_OUTLINE = re.compile(r"^(\d{1,2}\.?\s+)?(table of contents|contents)\s*$|^(table|figure|fig\.?)\s+\d", re.I)
+
+
+def outline_heads(toc: list, src_lines: list[str]) -> list[tuple[int, int | None, str, bool]]:
+    """PDF 書籤第一層 → 章（行號、章號或 None、標題、是否 3.0 寫法）。2026-12-07 實測七份（Microchip、TI、ST、ADI、NXP）都有書籤，
+    且比文字偵測完整（ADI 章沒編號、TI 雙欄封面的第 1、3 章、LD1117 只在目錄出現的章都抓得到）。
+    依序在文字裡找標題所在行（跳過目錄行）；找不到的章略過（內容會併進前一章）。"""
+    def norm(s: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", s.lower())
+    heads, pos = [], 0
+    nlines = [norm(l) for l in src_lines]
+    for lvl, title, _page, *_ in toc:
+        if lvl != 1 or SKIP_OUTLINE.search(title.strip()):
+            continue
+        key = norm(title)[:40]
+        if len(key) < 3:
+            continue
+        hit = next((i for i in range(pos, len(src_lines)) if nlines[i].startswith(key) and not DOT_LEADER.search(src_lines[i])
+                    and not re.search(r"\s\d+$", src_lines[i].strip())), None)
+        if hit is None:  # 雙欄封面：「1 Features 3 Description」擠在一行，標題在行中間
+            hit = next((i for i in range(pos, min(len(src_lines), pos + 400)) if key in nlines[i] and not DOT_LEADER.search(src_lines[i])), None)
+        if hit is None:
+            continue
+        m = re.match(r"^(\d{1,2})(\.0|\.)?\s+(.*)$", title.strip())
+        heads.append((hit + 1, int(m.group(1)) if m else None, (m.group(3) if m else title).strip(), bool(m and m.group(2) == ".0")))
+        pos = hit + 1
+    return heads
+
+
+def auto_regions(src_lines: list[str], toc: list | None = None) -> list[dict]:
     """依章自動分區；表格為主的章（暫存器、電氣特性、規格、時序、封裝、附錄…）用 table，其餘 deep。
-    第一章之前（封面特色、目錄）另成一區 deep。"""
-    heads = chapter_heads(src_lines)
+    章優先取 PDF 書籤（toc），對到 3 章以上才用；否則用文字偵測（chapter_heads）。第一章之前（封面特色、目錄）另成一區 deep。"""
+    heads = outline_heads(toc, src_lines) if toc else []
+    if len(heads) < 3:
+        heads = chapter_heads(src_lines)
     regions = []
     if heads and heads[0][0] > 1:
         regions.append({"start": 1, "end": heads[0][0] - 1, "name": "封面特色與目錄", "kind": "deep"})
     for k, (ln, num, t, _) in enumerate(heads):
         end = heads[k + 1][0] - 1 if k + 1 < len(heads) else 999999
-        regions.append({"start": ln, "end": end, "name": f"第 {num} 章 {t if t != t.upper() else t.title()}",
+        label = t if t != t.upper() else t.title()
+        regions.append({"start": ln, "end": end, "name": f"第 {num} 章 {label}" if num is not None else label,
                         "kind": "table" if TABLE_HINT.search(t) else "deep"})
     if not regions:
         regions = [{"start": 1, "end": 999999, "name": "全文", "kind": "deep"}]
@@ -138,8 +174,10 @@ def detect_noise(src_lines: list[str], title: str, pages: int) -> list[str]:
     key = re.escape(re.split(r"[ ,/]", title)[0]) if title else "^$"
     out = []
     for s, n in c.items():
-        if n >= max(4, int(pages * 0.15)) and (re.search(key, s) or re.search(r"www\.|Rev \d|page \d|\d+/\d+$|©|Product Folder", s)):
+        if n >= max(4, int(pages * 0.15)) and (re.search(key, s) or re.search(r"www\.|Rev\.? \d|page \d|\d+/\d+$|©|Product Folder", s)):
             out.append(s)
+        elif n >= max(6, int(pages * 0.6)) and len(s) < 80:
+            out.append(s)  # 六成以上的頁都有的短行＝頁首（NXP「NXP Semiconductors」「16-channel, 12-bit PWM … controller」）
     return sorted(out)
 
 
