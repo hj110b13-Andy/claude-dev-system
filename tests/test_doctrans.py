@@ -84,5 +84,21 @@ class CheckCells(unittest.TestCase):
             self.assertTrue(makepdf.check_cells(d, "<table><tr><td>a</td><td>b</td></tr><tr><td>1</td></tr></table>"))
 
 
+class CheckEnv(unittest.TestCase):
+    def test_missing_key_reported(self):
+        # 使用者：「別台電腦安裝全域優化系統後…也能像這台電腦這個對話一樣處理嗎?」——新電腦缺金鑰要明確列出補法
+        import io, os
+        from contextlib import redirect_stdout
+        from unittest import mock
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("doctrans_cli", Path(__file__).resolve().parent.parent / "tools" / "doctrans.py")
+        cli = importlib.util.module_from_spec(spec); spec.loader.exec_module(cli)
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "", "CLAUDE_CONFIG_DIR": str(Path(tempfile.gettempdir()) / "no-such-claude")}), redirect_stdout(buf):
+            rc = cli.check_env()
+        self.assertEqual(rc, 1)
+        self.assertIn("❌ Gemini 金鑰", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

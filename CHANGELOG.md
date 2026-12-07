@@ -2,6 +2,14 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.43.2（2026-12-07）
+
+使用者：「別台電腦安裝全域優化系統後，說「把這份 PDF 翻成繁中」也能像這台電腦這個對話一樣處理嗎?少走彎路直接用完這樣?」——檢查發現別台電腦裝完缺 doctrans 的 `pymupdf`、`markdown`（安裝器只裝 markitdown），會卡在圖片與 PDF 步驟；金鑰在各機 local.json 不隨 repo。
+
+- `config/devtools.json`：packages 加 `pymupdf`、`markdown`，imports 也加（`--with-devtools` 會裝、`verify` 會檢查）。
+- `doctrans.py check`：檢查套件、Gemini 金鑰、Chrome／Edge，缺的給補法；skill `cds-doc-translate` 第 0 步先跑。
+- 測試 `CheckEnv.test_missing_key_reported`。
+
 ## 0.43.1（2026-12-07）
 
 KSZ8863 規格書語意審閱後逐條對原書核對時發現：審閱模型的 6 筆待人工建議中 5 筆是誤報或編造數值（VP 編出 2.28／2.52、I²C tsbs／tsbh 對調），自動套用的 19 筆裡也有 1 筆把表 4-15「30-16」改成「15-16」——錯的全都牽涉數字。

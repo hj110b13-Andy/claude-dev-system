@@ -1,6 +1,7 @@
 """規格書／技術 PDF 的「台灣繁中語意整理版」翻譯流水線（Gemini 免費方案＋仿原書版面 PDF）。
 
 用法（在要放成果的資料夾執行，或用 --dir 指定）：
+  py -3 doctrans.py check                      # 先檢查：套件、Gemini 金鑰、Chrome／Edge（新電腦第一次用必跑）
   py -3 doctrans.py init <PDF> [--title 型號] [--subtitle 副標] [--doc-id 文件編號] [--copyright "© …"] [--product "產品說明"]
   py -3 doctrans.py plan                       # 看分段與各段模型（不呼叫 API）
   py -3 doctrans.py run [--limit N]            # 翻譯未完成的段（可中斷續跑；額度用完隔天再跑）
@@ -27,6 +28,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from doctrans_lib.common import Doc, auto_regions  # noqa: E402
 
 
+def check_env() -> int:
+    """新電腦第一次用：逐項檢查前置條件，缺的給補法。全部 OK 回 0。"""
+    import importlib.util
+    from doctrans_lib.makepdf import CHROME
+    rows = []
+    for mod, pip in (("markitdown", "markitdown[pdf]"), ("pymupdf", "pymupdf"), ("markdown", "markdown")):
+        ok = importlib.util.find_spec(mod) is not None
+        rows.append((ok, f"套件 {mod}", "" if ok else f"`{sys.executable} -m pip install \"{pip}\"`，或 `install.py update --with-devtools`"))
+    try:
+        from doctrans_lib.common import load_key
+        load_key()
+        rows.append((True, "Gemini 金鑰", ""))
+    except SystemExit:
+        rows.append((False, "Gemini 金鑰", "到 https://aistudio.google.com/api-keys 建金鑰（使用者自己按），再 `install.py web --key gemini=<金鑰>` 或設環境變數 GEMINI_API_KEY"))
+    exe = next((c for c in CHROME if c.exists()), None)
+    rows.append((bool(exe), "Chrome／Edge（印 PDF）", "" if exe else "安裝 Chrome 或 Edge"))
+    for ok, name, fix in rows:
+        print(("✅ " if ok else "❌ ") + name + ("" if ok else "：" + fix))
+    return 0 if all(r[0] for r in rows) else 1
+
+
 def init(a) -> int:
     root = Path(a.dir).resolve()
     (root / "source").mkdir(parents=True, exist_ok=True)
@@ -47,7 +69,7 @@ def init(a) -> int:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["init", "plan", "run", "redo", "figures", "review", "verify", "pdf", "all"])
+    ap.add_argument("cmd", choices=["check", "init", "plan", "run", "redo", "figures", "review", "verify", "pdf", "all"])
     ap.add_argument("args", nargs="*")
     ap.add_argument("--dir", default=".")
     ap.add_argument("--model")
@@ -55,6 +77,8 @@ def main(argv=None) -> int:
     for k in ("title", "subtitle", "doc-id", "copyright", "product"):
         ap.add_argument(f"--{k}")
     a = ap.parse_args(argv)
+    if a.cmd == "check":
+        return check_env()
     if a.cmd == "init":
         if not a.args:
             ap.error("init 需要 PDF 路徑")

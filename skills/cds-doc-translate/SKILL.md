@@ -16,6 +16,7 @@ description: 使用者要把英文 PDF（規格書、datasheet、技術手冊）
 
 ## 流程（在成果資料夾執行）
 
+0. **先跑 `doctrans.py check`**（新電腦第一次必跑）：缺套件就照它給的指令裝（或 `install.py update --with-devtools`）；缺 Gemini 金鑰要請使用者自己到 AI Studio 建（金鑰不可貼在對話裡），再 `install.py web --key gemini=…`；全部 ✅ 才往下。
 1. `doctrans.py init <PDF> --subtitle "中文副標" --copyright "© …" --product "廠牌 型號（一句產品說明）"`：markitdown 轉文字（強制 UTF-8）、依「N.0 章名」自動分區（暫存器／電氣／時序／封裝／附錄＝table，其餘＝deep），寫 `doctrans.json`。**先看 regions 與 title 對不對**。
 2. `plan` 看分段 → `run`（背景跑；全部模型 503 會等 2 分鐘重試，429 額度用完就停，隔天再 run 續做）。
 3. `figures`：擷取每張圖、圖中英文標籤中文化（訊號名保留）。**看幾張圖的總覽**，術語錯的寫進 `doctrans.json` 的 `fig_fixes`（labels／titles／words）後重跑 `figures`。

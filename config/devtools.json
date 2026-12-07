@@ -2,10 +2,14 @@
   "schemaVersion": 1,
   "_comment": "開發工具（選用，0.41.0）唯一來源。安裝器 `--with-devtools`／`install.py devtools` 讀這份：packages 用執行安裝器的 Python 做 pip install；lsp 每項先確認語言伺服器在 PATH（沒有且有 npm 就 npm install -g），再確保官方外掛市集已註冊、用 `claude plugin install <plugin> --scope user` 裝外掛。關閉只取消登記，不解除安裝（套件與外掛可能被別處使用）。",
   "packages": [
-    "markitdown[pdf,docx,xlsx,pptx]"
+    "markitdown[pdf,docx,xlsx,pptx]",
+    "pymupdf",
+    "markdown"
   ],
   "imports": {
-    "markitdown": "markitdown"
+    "markitdown": "markitdown",
+    "pymupdf": "pymupdf",
+    "markdown": "markdown"
   },
   "marketplace": {
     "name": "claude-plugins-official",
@@ -17,13 +21,19 @@
       "language": "Python",
       "plugin": "pyright-lsp@claude-plugins-official",
       "binary": "pyright-langserver",
-      "npm": ["pyright"]
+      "npm": [
+        "pyright"
+      ]
     },
     {
       "language": "TypeScript／JavaScript",
       "plugin": "typescript-lsp@claude-plugins-official",
       "binary": "typescript-language-server",
-      "npm": ["typescript-language-server", "typescript"]
+      "npm": [
+        "typescript-language-server",
+        "typescript"
+      ]
     }
-  ]
+  ],
+  "_doctrans": "pymupdf、markdown 給 tools/doctrans.py（規格書翻譯：圖片擷取與換字、排版成 PDF）用，0.43.2 加入"
 }
