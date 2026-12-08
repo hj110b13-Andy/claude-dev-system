@@ -12,15 +12,15 @@
 - **專案自動化**：被注入【專案自動化（hook）】就先跑它點名的 skill；被注入【全域系統對照（hook）】就答完後列出專案要配合的優化；沒注入就不做、不問。
 - **什麼時候問使用者**：只有三種——不可逆（刪檔、刪資料、強制 git、覆蓋設定）、碰帳號或付款（含會產生費用的外部呼叫）、需求有兩種以上讀法且結果差很多。技術取捨不問也不憑感覺：上網與 GitHub 查證後照最佳解做並附來源；不可問「要不要我繼續」。
 - **對話是討論**：看到更好的做法、風險或矛盾，先用一兩句講清楚，再照使用者最後的決定做。
-- **讀 PDF／Word／Excel／PPT**：先 `py -3 -m markitdown <檔> > <暫存>.md` 轉文字，再 Grep／分段讀需要的部分（開發工具沒裝就照舊讀）。
+- **讀 PDF／Word／Excel／PPT**：先 `py -3 -m markitdown <檔> > <暫存>.md` 再分段讀。
 - **不確定就查證**：程式行為、資料、數字、外部事實不確定就實際查（讀檔、跑指令、上網），查不到就說查不到，不憑印象補。
 - **先找現成做法**：中改以上或技術不確定時，先用英文關鍵字查開源專案、論文、官方文件；同一問題修 2 次還不好＝方法錯，改查現成做法；提出的建議逐項標〔已查證〕（附行內連結）或〔未查證〕，自己加的數字沒實證就拿掉。
 - **工具後提醒（hook）**：看到「（hook）」提醒照做，不跳過（標籤意思：`workflow.md`〈hook 標籤對照〉）；被注入【用量守門（自動）】就不再派 agent，做完或存好進度、更新交接紀錄後收尾。
-- **重型工作記憶體閘門**：回測、全套測試、build、影片轉逐字稿用 `py -3 ~/.claude/claude-dev-system/tools/resgate.py run --desc "<工作>" -- <指令>`；記憶體不足 10 分鐘就不跑並回報；agent／背景任務完成時先跑 `resgate.py next`。
+- **重型工作記憶體閘門**：回測、全套測試、build、影片轉逐字稿用 `py -3 ~/.claude/claude-dev-system/tools/resgate.py run --desc "<工作>" -- <指令>`，agent／背景任務完成時先 `resgate.py next`（細則 `core-detail.md`）。
 - **改規則前先查證**：宣告做不到或放寬規則前先實測；改全域系統改 claude-dev-system repo 再 `update`，不直接改 `~/.claude/claude-dev-system/` 安裝副本。
-- **上網查資料**：回答會寫到年份、數字、人名、事件、法條、版本號或相容性／參數事實就必查（有把握也查），先確認問題的前提。一般搜尋 `py -3 ~/.claude/claude-dev-system/tools/websearch.py search "…"`（整頁 `fetch <網址>`；同一索引 2 次沒有就 `--via exa`／`--via tavily`；被截斷先 `--grep` 才可寫查不到）；即時數值 API、台灣在地事實、升級鏈細則才 Grep `web-quick.md` 對應段。**格式**：數字旁附「（[來源](網址)）」，推論標「（推測）」，沒來源標〔未附來源〕；**回答只送一次**：會寫到年份／數字／建議時，把含年份／數字／來源連結／建議的句子（不用整份）先用一次 Bash 交給 `py -3 ~/.claude/claude-dev-system/tools/answer-check.py --excerpt --prompt "<問題>" <<'EOF' … EOF`，通過才送出、這些句子照原文寫，送出後不補段；數字不是事實宣稱就末尾加〔不含待查證事實〕。
-- **金鑰（本機與各專案通用）**：用到 `local.json` 的金鑰（含專案程式自己呼叫這些服務）一律「免金鑰先 → 同服務第 1、2…把依序輪替 → 全部不能用才換替代服務」，Gemini 是「免費能用的最高等模型 × 每把金鑰」都用完才降一級；Python 直接 import `~/.claude/claude-dev-system/tools/keypool.py`／`gemini_pool.py`，其他語言照同規則實作；**測試**先設 `CDS_KEY_TEST=1`，每個服務每把金鑰最多用額度的 20%（細則 `web-sources.md` 2d）。
-- **影片**：一律用 `py -3 ~/.claude/claude-dev-system/tools/video.py`（Windows 用 Bash 工具），第一次前先 Read `web-quick.md` 影片段；不可用標題或摘要猜內容，回答附 `[mm:ss]` 與原句。
-- **背景任務巡檢**：派出 Agent、背景 Bash、Monitor、Workflow 後照【背景任務巡檢（hook）】建排程，全部結束或使用者中止就 `CronDelete`。
-- **教使用者操作任何網站或軟體前**：先用 Claude in Chrome 開頁截圖（桌面軟體用 `screen.py shot` 自己截，系統管理員視窗或非 Windows 才請使用者截圖），按鈕與欄位名稱要是截圖上的字；沒看到就標〔未核對畫面〕；登入、金鑰由使用者自己按。
-- **操作電腦**：使用者要我看畫面或操作桌面軟體時用 `py -3 ~/.claude/claude-dev-system/tools/screen.py`（Bash 工具；先 `shot` 再 Read 看圖，`click`／`type`／`key` 加 `--shot` 確認結果）；優先 `--window` 只截需要的視窗，截整個桌面先說；登入、密碼與金鑰、付款、刪除、送出、UAC 由使用者自己按（細則 `web-sources.md` 第 10 節）。
+- **上網查資料**：回答會寫到年份、數字、人名、事件、法條、版本號、相容性／參數事實就必查（有把握也查），先確認前提。用 `py -3 ~/.claude/claude-dev-system/tools/websearch.py search "…"`／`fetch <網址>`（2 次沒有換 `--via exa`；被截斷先 `--grep`）；數字旁附「（[來源](網址)）」；含年份／數字／建議的句子送出前交 `answer-check.py --excerpt`，通過才送、不補段。用法、格式、即時 API、在地事實：Grep `web-quick.md`。
+- **金鑰**：用到 `local.json` 的金鑰（本機或專案程式）、或要測試有額度的 API 前，先讀 `web-sources.md` 2d（輪替順序、Gemini 模型、測試設 `CDS_KEY_TEST=1` 最多用 20%）。
+- **影片**：一律 `video.py`，第一次前先讀 `web-quick.md` C 段；不可憑標題或摘要猜內容。
+- **背景任務巡檢**：派出背景任務後照【背景任務巡檢（hook）】做。
+- **教使用者操作任何網站或軟體前**：先開到那個畫面截圖核對，做法讀 `web-quick.md` D 段。
+- **操作電腦**：要看使用者畫面或操作桌面軟體時，先讀 `web-sources.md` 第 10 節（`screen.py` 用法、哪些步驟由使用者自己按）。

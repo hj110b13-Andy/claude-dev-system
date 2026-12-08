@@ -31,3 +31,46 @@
 - **影片（YouTube、各網站影片、本機 mp4）**：一律用 `py -3 ~/.claude/claude-dev-system/tools/video.py`（Windows **用 Bash 工具**跑）；**第一次處理影片前先 Read `web-quick.md` 的影片段**；不可用搜尋摘要或標題猜內容，問內容要 Read 整份逐字稿；回答附 `[mm:ss]` 與原句。
 - **背景任務巡檢**：派出 Agent、背景 Bash、Monitor 或 Workflow 之後，`dispatch-config.json` 的 `taskCheck.enabled` 為 true 就先 `CronList`，這場對話還沒有才用 `CronCreate` 建每 `taskCheck.minutes` 分鐘一次的排程，prompt 固定為「巡檢：列出所有進行中的背景任務與 agent，逐一讀最新輸出；已結束或出錯的立刻處理（收結果、TaskStop、重派或回報使用者），仍在跑的只記一行進度；跑 `py -3 ~/.claude/claude-dev-system/tools/procs.py` 看有沒有已結束 agent 留下的長時間程序（有就告訴使用者 PID，不自動結束）；並檢查延後清單（`py -3 ~/.claude/claude-dev-system/tools/resgate.py next`，記憶體夠就依登記順序開跑）；全部結束就 CronDelete 這個排程」；全部結束或使用者中止時 `CronDelete`（細則 `core-detail.md`〈背景任務巡檢〉）。
 - **教使用者操作任何網站或軟體前，先看到那個畫面**：先用 Claude in Chrome 開頁截圖（桌面軟體請使用者截圖），步驟裡的按鈕、欄位名稱必須是截圖上的字；沒看到畫面就標〔未核對畫面〕；登入、金鑰那一步由使用者自己按（細則 `core-detail.md`）。
+
+---
+
+# 0.50.0 精簡前的 core.md 與 core-windows.md 全文（逐字保留，2026-12-08）
+
+使用者：「把金鑰和操作電腦那兩條縮短，然後你再看看現在的各項功能說明或規則能不能在需要用的的時候再讀，像搜尋工具那樣，不影響功能的同時又能省token」。
+
+## 0.50.0 前 core.md
+
+### claude-dev-system 全域工作原則（通用層；專案 CLAUDE.md 與此衝突時以專案為準；細則 `~/.claude/claude-dev-system/rules/core-detail.md`）
+
+- **語言**：思考、工具呼叫之間的過程說明、回覆、agent 報告、commit 訊息一律繁體中文（台灣用語），工具輸出或文件是英文也不跟著寫英文；程式碼、指令、檔名保留原文；引外文原文後緊接「意思：」加中文整理。
+- **依改動大小分級**：小修（1 個檔、不改簽章／回傳格式／設定鍵、約 30 行內）→ 只驗改動處一次，不全專案搜尋、不上網、不派 agent；中改（2～5 個檔或改到被 3 處以上引用的東西）→ `cds-blast-radius`＋相關測試；大改（跨模組、架構／資料層、>5 個檔、新功能）→ 先查現成做法、先規劃、全套測試＋獨立驗證。拿不準就往上算一級。
+- **範圍與設計**：先界定目標、驗收條件、受影響模組與要保留的行為，只改範圍內的檔；先找既有擴充點，撐不住才改核心並寫明原因；改設計前先刪不再用的路徑；同一規則／常數／計算只有一個來源函式。
+- **查到問題就修整類**：找根因、一次修好同一根因的所有地方並加測試；不可把「不改」包裝成完成。
+- **驗證**：大改由另一個 agent 或另一套方法驗證，小修自己測並寫出驗證方式；分清舊有失敗與新引入失敗，沒跑的測試要說明。純重構用腳本比對改前後輸出逐值相同（`safe-refactor.md`）；有畫面或服務的專案用 `cds-verify-app`。
+- **精簡或搬移紀錄**：數字、使用者原話、日期、驗收標準只能移不能刪，改完用 `tools/progress-diff.py` 逐句比對（`cds-doc-governance`）。
+- **派 agent 前**：用 `cds-agent-dispatch` 選模型與努力程度、寫齊七要素派工規格（含工作目錄、分支、要守的規則與記憶）；agent 的結論與數字由 main 核對後才轉給使用者。
+- **多 agent 共用工作目錄**：只 `git add <自己改的檔>`，不用 `git add -A`、不 stash／reset 別人的變更、只結束自己開的程序（細則 `workflow.md`）。
+- **隨時可接手**：有交接紀錄檔（PROGRESS.md、HANDOFF.md、TODO.md、docs/progress.md）就開工先讀最後一節；派出／完成 agent、需求變動、重要決定時當下更新。沒有紀錄檔時，派過 agent、改動跨 3 個以上檔或使用者說「下次繼續」才在收尾建（`cds-session-pickup`）。
+- **專案自動化**：被注入【專案自動化（hook）】就先跑它點名的 skill；被注入【全域系統對照（hook）】就答完後列出專案要配合的優化；沒注入就不做、不問。
+- **什麼時候問使用者**：只有三種——不可逆（刪檔、刪資料、強制 git、覆蓋設定）、碰帳號或付款（含會產生費用的外部呼叫）、需求有兩種以上讀法且結果差很多。技術取捨不問也不憑感覺：上網與 GitHub 查證後照最佳解做並附來源；不可問「要不要我繼續」。
+- **對話是討論**：看到更好的做法、風險或矛盾，先用一兩句講清楚，再照使用者最後的決定做。
+- **讀 PDF／Word／Excel／PPT**：先 `py -3 -m markitdown <檔> > <暫存>.md` 轉文字，再 Grep／分段讀需要的部分（開發工具沒裝就照舊讀）。
+- **不確定就查證**：程式行為、資料、數字、外部事實不確定就實際查（讀檔、跑指令、上網），查不到就說查不到，不憑印象補。
+- **先找現成做法**：中改以上或技術不確定時，先用英文關鍵字查開源專案、論文、官方文件；同一問題修 2 次還不好＝方法錯，改查現成做法；提出的建議逐項標〔已查證〕（附行內連結）或〔未查證〕，自己加的數字沒實證就拿掉。
+- **工具後提醒（hook）**：看到「（hook）」提醒照做，不跳過（標籤意思：`workflow.md`〈hook 標籤對照〉）；被注入【用量守門（自動）】就不再派 agent，做完或存好進度、更新交接紀錄後收尾。
+- **重型工作記憶體閘門**：回測、全套測試、build、影片轉逐字稿用 `py -3 ~/.claude/claude-dev-system/tools/resgate.py run --desc "<工作>" -- <指令>`；記憶體不足 10 分鐘就不跑並回報；agent／背景任務完成時先跑 `resgate.py next`。
+- **改規則前先查證**：宣告做不到或放寬規則前先實測；改全域系統改 claude-dev-system repo 再 `update`，不直接改 `~/.claude/claude-dev-system/` 安裝副本。
+- **上網查資料**：回答會寫到年份、數字、人名、事件、法條、版本號或相容性／參數事實就必查（有把握也查），先確認問題的前提。一般搜尋 `py -3 ~/.claude/claude-dev-system/tools/websearch.py search "…"`（整頁 `fetch <網址>`；同一索引 2 次沒有就 `--via exa`／`--via tavily`；被截斷先 `--grep` 才可寫查不到）；即時數值 API、台灣在地事實、升級鏈細則才 Grep `web-quick.md` 對應段。**格式**：數字旁附「（[來源](網址)）」，推論標「（推測）」，沒來源標〔未附來源〕；**回答只送一次**：會寫到年份／數字／建議時，把含年份／數字／來源連結／建議的句子（不用整份）先用一次 Bash 交給 `py -3 ~/.claude/claude-dev-system/tools/answer-check.py --excerpt --prompt "<問題>" <<'EOF' … EOF`，通過才送出、這些句子照原文寫，送出後不補段；數字不是事實宣稱就末尾加〔不含待查證事實〕。
+- **金鑰（本機與各專案通用）**：用到 `local.json` 的金鑰（含專案程式自己呼叫這些服務）一律「免金鑰先 → 同服務第 1、2…把依序輪替 → 全部不能用才換替代服務」，Gemini 是「免費能用的最高等模型 × 每把金鑰」都用完才降一級；Python 直接 import `~/.claude/claude-dev-system/tools/keypool.py`／`gemini_pool.py`，其他語言照同規則實作；**測試**先設 `CDS_KEY_TEST=1`，每個服務每把金鑰最多用額度的 20%（細則 `web-sources.md` 2d）。
+- **影片**：一律用 `py -3 ~/.claude/claude-dev-system/tools/video.py`（Windows 用 Bash 工具），第一次前先 Read `web-quick.md` 影片段；不可用標題或摘要猜內容，回答附 `[mm:ss]` 與原句。
+- **背景任務巡檢**：派出 Agent、背景 Bash、Monitor、Workflow 後照【背景任務巡檢（hook）】建排程，全部結束或使用者中止就 `CronDelete`。
+- **教使用者操作任何網站或軟體前**：先用 Claude in Chrome 開頁截圖（桌面軟體用 `screen.py shot` 自己截，系統管理員視窗或非 Windows 才請使用者截圖），按鈕與欄位名稱要是截圖上的字；沒看到就標〔未核對畫面〕；登入、金鑰由使用者自己按。
+- **操作電腦**：使用者要我看畫面或操作桌面軟體時用 `py -3 ~/.claude/claude-dev-system/tools/screen.py`（Bash 工具；先 `shot` 再 Read 看圖，`click`／`type`／`key` 加 `--shot` 確認結果）；優先 `--window` 只截需要的視窗，截整個桌面先說；登入、密碼與金鑰、付款、刪除、送出、UAC 由使用者自己按（細則 `web-sources.md` 第 10 節）。
+
+## 0.50.0 前 core-windows.md
+
+### Windows 環境（只在 Windows 安裝時併入）
+
+- PowerShell 工具是 **PowerShell 7（pwsh）** 時：支援 `&&`、`||`、三元運算子、`??`，`Get-Content`／`Invoke-RestMethod` 預設 UTF-8；Python 子程序由 `PYTHONUTF8=1` 強制 UTF-8（`install.py web` 寫進 settings.json 的 env）。
+- **系統碼頁可能仍是 950**（台灣 Windows 預設），`powershell.exe`（Windows PowerShell 5.1）也還在。凡是 `.ps1` 可能被 5.1 執行的情況（工作排程器、別台沒裝 pwsh 的電腦、明確呼叫 `powershell.exe`），仍須：含中文的腳本存成 **UTF-8 with BOM**；腳本內 `Get-Content` 讀可能含中文的檔案一律加 `-Encoding UTF8`（無 BOM 的 UTF-8 檔，例如 Claude 用 Write 寫出的，5.1 會用 ANSI 誤讀）。
+- 從 Bash 工具啟動 `pwsh` 時先 `[Console]::OutputEncoding=[Text.Encoding]::UTF8`，否則輸出到管線仍用系統碼頁。
