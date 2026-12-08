@@ -374,3 +374,4 @@
 - 查到：官方「Rate limits are applied per project, not per API key」——同專案多把金鑰共用額度（已寫進視窗說明、docs、gemini_pool status）。條款頁只抓到前 25,115 字，有沒有禁止多專案規避額度的條文未能確認。
 - 狀態：commit c336a11、tag v0.48.0 已推；全套 677 測試通過（skipped=4）；update＋verify 全部通過；真實呼叫 gemini_pool／doctrans ask／video ask 各 1 次成功；視窗實際加一把、刪除驗證過。
 - 未做：大改應由另一個 agent 獨立驗證——因用量守門（5 小時 91%）沒派，下次可補；Release v0.48.0 附件 2 個（exe、.sha256）已確認；圖中標籤用 bulk（Flash-Lite 先）是我加的取捨，使用者若要一律最高等可改 doctrans KIND_PROFILE。
+- 0.48.1（2026-12-08，使用者：「新增金鑰好像沒辦法田是哪個帳號註冊的」）：帳號備註改成每把金鑰一格，keyNotes 一則存字串、多則存清單；commit 967a910、tag v0.48.1、Release 附件 2 個已確認；全套 678 通過、update＋verify 通過。
