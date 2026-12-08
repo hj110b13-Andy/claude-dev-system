@@ -375,3 +375,4 @@
 - 狀態：commit c336a11、tag v0.48.0 已推；全套 677 測試通過（skipped=4）；update＋verify 全部通過；真實呼叫 gemini_pool／doctrans ask／video ask 各 1 次成功；視窗實際加一把、刪除驗證過。
 - 未做：大改應由另一個 agent 獨立驗證——因用量守門（5 小時 91%）沒派，下次可補；Release v0.48.0 附件 2 個（exe、.sha256）已確認；圖中標籤用 bulk（Flash-Lite 先）是我加的取捨，使用者若要一律最高等可改 doctrans KIND_PROFILE。
 - 0.48.1（2026-12-08，使用者：「新增金鑰好像沒辦法田是哪個帳號註冊的」）：帳號備註改成每把金鑰一格，keyNotes 一則存字串、多則存清單；commit 967a910、tag v0.48.1、Release 附件 2 個已確認；全套 678 通過、update＋verify 通過。
+- 0.49.0（2026-12-08，使用者：「視窗上下滾動的時候會有點延遲」「整體視窗現在看起來很陽春，字體也很擠」「字體換別的看看，現在感覺太細了不清楚」「讓每個專案或是該本機全域每次使用這些金鑰時，都能照著前面我說的金鑰規則來走」「若要測試的話，最多只能用總用量的20%」——確認指外部金鑰額度）：捲動改累積＋像素捲動；clam 配色、白色區塊、自繪勾選框、字型 Noto Sans TC Medium（這台沒有 Microsoft JhengHei）；core.md 金鑰一條＋web-sources.md 2d；keypool.TestBudget（CDS_KEY_TEST=1）。commit 64583e9、tag v0.49.0；全套 682 通過；update＋verify 通過。未做：其他專案（Stock-web 等）的程式還沒照新規則改成多把金鑰——規則寫了「下次動到那段程式時一併改」；獨立 agent 驗證仍未補。
