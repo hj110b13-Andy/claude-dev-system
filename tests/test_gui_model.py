@@ -114,6 +114,24 @@ class ReadAndDiff(Base):
         self.assertEqual(s3["keys"]["exa"]["values"], ["EXA-TWO"])
         self.assertEqual(json.loads(web.local_path(self.lay).read_text(encoding="utf-8"))["keys"]["exa"], "EXA-TWO", "剩一把存回字串")
 
+    def test_per_key_account_notes(self):
+        """0.48.1 使用者：「新增金鑰好像沒辦法田是哪個帳號註冊的」——備註改成每把金鑰各一則，與金鑰同順序。"""
+        s = self.state()
+        f = gm.form_from_state(s)
+        f.keys["gemini"] = ["G1", "G2"]
+        f.key_notes["gemini"] = ["a@x", "b@y"]
+        self.assertEqual(self.apply(f, s), 0, "\n".join(self.logs))
+        s2 = self.state()
+        self.assertEqual((s2["keys"]["gemini"]["values"], s2["keys"]["gemini"]["accounts"]), (["G1", "G2"], ["a@x", "b@y"]))
+        self.assertEqual(web.load_local(self.lay)["keyNotes"]["gemini"], ["a@x", "b@y"])
+        self.assertEqual(gm.diff(s2, gm.form_from_state(s2)), [])
+        self.assertEqual(gm.export_profile(s2, gm.form_from_state(s2))["key_notes"]["gemini"], ["a@x", "b@y"])
+        f2 = gm.form_from_state(s2)
+        f2.keys["gemini"] = ["G2"]
+        f2.key_notes["gemini"] = ["b@y"]  # 刪掉第 1 把，備註跟著走
+        self.assertEqual(self.apply(f2, s2), 0, "\n".join(self.logs))
+        self.assertEqual(web.load_local(self.lay)["keyNotes"]["gemini"], "b@y", "剩一則存回字串")
+
     def test_toggle_server_key_mode_env_and_all_off(self):
         s = self.state()
         f = gm.form_from_state(s)
@@ -385,7 +403,7 @@ class ReadAndDiff(Base):
         self.assertEqual(data["key_notes"], {"gemini": "hj9@gmail.com"})
         self.assertNotIn("G-SECRET", json.dumps(data))
         g = gm.import_profile(gm.form_from_state(s), {"claude-dev-system-profile": 1, "key_notes": {"cwa": "work@x"}})
-        self.assertEqual(g.key_notes["cwa"], "work@x")
+        self.assertEqual(g.key_notes["cwa"], ["work@x"], "匯入後一律是清單（0.48.1：每把金鑰各自的備註）")
         f = gm.form_from_state(s)
         f.key_notes["gemini"] = ""
         self.assertTrue(any("（清除）" in c.text for c in gm.diff(s, f)))

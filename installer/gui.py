@@ -504,12 +504,11 @@ class App:
         hdr = ("", 9, "bold")
         ttk.Label(kf, text="名稱", font=hdr).grid(row=0, column=0, sticky="w")
         ttk.Label(kf, text="狀態", font=hdr).grid(row=0, column=1, sticky="w")
-        ttk.Label(kf, text="金鑰值（可多把，依序輪替）", font=hdr).grid(row=0, column=2, sticky="w")
+        ttk.Label(kf, text="金鑰值（可多把，依序輪替）　　　　　　　　　　　　　　　帳號備註（每把各自填：用哪個帳號申請的）", font=hdr).grid(row=0, column=2, sticky="w")
         ttk.Label(kf, text="模式", font=hdr).grid(row=0, column=5, sticky="w")
-        ttk.Label(kf, text="帳號備註（自己填：用哪個帳號申請的）", font=hdr).grid(row=0, column=7, sticky="w", padx=6)
         self.key_orig: dict[str, list[str]] = {}
-        self.note_vars: dict[str, tk.StringVar] = {}
-        self.note_orig: dict[str, str] = {}
+        self.note_vars: dict[str, list[tk.StringVar]] = {}  # 0.48.1：與 key_vars[n] 同長度、同順序
+        self.note_orig: dict[str, list[str]] = {}
         for idx, (n, k) in enumerate(s["keys"].items()):
             i = 2 * idx + 1  # 每個名稱兩列：第一列欄位，第二列整寬說明（右側窄欄會把說明擠成一個字一行）
             ttk.Label(kf, text=f"{k['label']}（{n}）").grid(row=i, column=0, sticky="nw", pady=(2, 0))
@@ -521,6 +520,9 @@ class App:
             lf = ttk.Frame(kf); lf.grid(row=i, column=2, sticky="nw", padx=4)  # 不跨欄：Tk 不會把寬度分給空欄，跨欄時右邊的按鈕會被裁掉
             self.key_frames[n] = lf
             self.key_vars[n] = [tk.StringVar(value=v) for v in (vals or [""])]
+            accts = list(k.get("accounts") or [])
+            self.note_orig[n] = accts
+            self.note_vars[n] = [tk.StringVar(value=accts[j] if j < len(accts) else "") for j in range(len(self.key_vars[n]))]
             self._render_key_rows(n)
             if k["mode"]:
                 mv = tk.StringVar(value=MODE_LABEL.get(f.key_modes.get(n, k["mode"]), "免費優先") if k["present"] else "免費優先")
@@ -534,11 +536,6 @@ class App:
             else:
                 ttk.Label(kf, text="只能用金鑰", foreground="#555").grid(row=i, column=5, sticky="nw", pady=(4, 0))
             ttk.Button(kf, text="註冊網頁", width=8, command=lambda u=k["url"]: webbrowser.open(u)).grid(row=i, column=6, padx=4, sticky="n")
-            nv = tk.StringVar(value=k.get("account", ""))
-            self.note_vars[n] = nv
-            self.note_orig[n] = k.get("account", "")
-            nv.trace_add("write", lambda *a: self.update_diff())
-            ttk.Entry(kf, textvariable=nv, width=22).grid(row=i, column=7, sticky="nw", padx=6, pady=(2, 0))
             self._note(kf, k["note"], wrap=900, row=i + 1, column=0, columnspan=8, sticky="w", padx=(24, 0), pady=(0, 6))
         kf.columnconfigure(7, weight=1)
         ttk.Label(kf, text="多把金鑰：免金鑰版先用，再依序用第 1、2…把，同一家全部不能用才換別家；Gemini 是「最高等模型 × 每把金鑰」都用完才降一級（額度以 Google 專案計算，同一專案的多把金鑰共用額度，要不同專案才有用）；MCP 只帶第一把，其餘由 websearch.py 輪替；「只能用金鑰」＝此服務沒有免金鑰版；「免費優先」＝免金鑰版與金鑰版並存、撞限流才用金鑰（沒填金鑰時不可選）；「只用免金鑰」＝金鑰留著不註冊；每多註冊一個金鑰版，每次工具呼叫約多讀 1,900 token 的伺服器說明（五個約 9,400，2026-11-01 實測）；「註冊網頁」開官方申請頁，金鑰免費；「測試」對 parallel／exa／tavily 會真的用掉 1 次搜尋額度", foreground="#555").grid(row=2 * len(s["keys"]) + 1, column=0, columnspan=8, sticky="w", pady=(6, 0))
@@ -581,15 +578,14 @@ class App:
         f.skill_modes = {n: label2mode.get(v.get(), "on") for n, v in self.sk_vars.items()}
         f.download_dir = self.dl_var.get().strip()
         for n in self.key_vars:
-            cur = self._key_values(n)
-            if cur != self.key_orig.get(n, []):
-                f.keys[n] = cur
+            keys, notes = self._key_pairs(n)
+            if keys != self.key_orig.get(n, []):
+                f.keys[n] = keys
+            if gm.note_list(notes) != gm.note_list(self.note_orig.get(n)):
+                f.key_notes[n] = notes
         for n, mv in self.mode_vars.items():
             has_key = bool(self._key_values(n))
             f.key_modes[n] = MODE_VALUE.get(mv.get(), "fallback") if has_key else "fallback"
-        for n, nv in self.note_vars.items():
-            if nv.get().strip() != self.note_orig.get(n, ""):
-                f.key_notes[n] = nv.get().strip()
         # GU-05：數值欄位的檢查全在 gm.valid_*（唯一來源）；不合法就丟 ValueError，由 update_diff 顯示「表單有誤：…」、套用／匯出前跳訊息，
         # 不再無聲退回舊值（原本 0、-5、nan 都寫得進去，亂打字則「將變更」顯示「無」）
         # 審查 RV-02：欄位值與目前狀態相同（沒動過）就沿用原值、不檢查——使用者手改進設定檔的舊值（例如門檻 0.5）不該讓整張表單一直「有誤」
@@ -618,6 +614,16 @@ class App:
             messagebox.showerror(title, f"表單有誤，請先改正：{e}")
             return None
 
+    def _key_pairs(self, n) -> tuple[list[str], list[str]]:
+        """畫面上的（金鑰清單, 對應的帳號備註）：空的金鑰列與重複的金鑰連同它的備註一起略過，兩邊順序一致。"""
+        keys, notes = [], []
+        for kv, nv in zip(self.key_vars.get(n, []), self.note_vars.get(n, [])):
+            k = kv.get().strip()
+            if k and k not in keys:
+                keys.append(k)
+                notes.append(nv.get().strip())
+        return keys, notes
+
     def _key_values(self, n) -> list[str]:
         """畫面上這個名稱的金鑰清單（去空白、去空值、去重複；規則同 web.key_list）。"""
         return web.key_list([v.get() for v in self.key_vars.get(n, [])])
@@ -645,18 +651,26 @@ class App:
             ttk.Button(lf, text="顯示", width=5, command=lambda e=ent: e.configure(show="" if e.cget("show") else "•")).grid(row=j, column=2)
             ttk.Button(lf, text="測試", width=5, command=lambda n=n, j=j: self.do_test_key(n, j)).grid(row=j, column=3, padx=2)
             ttk.Button(lf, text="刪除", width=5, command=lambda n=n, j=j: self._key_remove(n, j)).grid(row=j, column=4)
+            nv = self.note_vars[n][j]
+            if not getattr(nv, "_cds_traced", False):
+                nv.trace_add("write", lambda *a: self.update_diff())
+                nv._cds_traced = True
+            ttk.Entry(lf, textvariable=nv, width=24).grid(row=j, column=5, sticky="w", padx=(8, 0))
         ttk.Button(lf, text="＋ 再加一把", command=lambda n=n: self._key_add(n)).grid(row=len(self.key_vars[n]), column=1, sticky="w", pady=(2, 0))
 
     def _key_add(self, n):
         self.key_vars[n].append(tk.StringVar(value=""))
+        self.note_vars[n].append(tk.StringVar(value=""))
         self._render_key_rows(n)
         self._key_typed(n)
 
     def _key_remove(self, n, j):
         if len(self.key_vars[n]) <= 1:
             self.key_vars[n][0].set("")  # 只剩一格：清空，保留輸入框
+            self.note_vars[n][0].set("")
         else:
             del self.key_vars[n][j]
+            del self.note_vars[n][j]  # 備註跟著那把金鑰一起刪
             self._render_key_rows(n)
         self._key_typed(n)
 
@@ -895,7 +909,8 @@ class App:
             self._busy_msg()
             return
         self.q.put(("keystatus", (n, "測試中…")))
-        acct = self.note_vars[n].get().strip() if n in self.note_vars else ""  # GU-09：tk 變數只在主執行緒讀，值傳給工作執行緒
+        nvs = self.note_vars.get(n, [])
+        acct = nvs[j].get().strip() if j < len(nvs) else ""  # GU-09：tk 變數只在主執行緒讀，值傳給工作執行緒
 
         def job():
             ok, msg = gm.test_key(n, val, keys)
@@ -1170,12 +1185,16 @@ class App:
             vals = web.key_list(v)
             if vals and n in self.key_vars:
                 self.key_vars[n] = [tk.StringVar(value=x) for x in vals]
+                nl = gm.note_list(f.key_notes.get(n)) if f.key_notes.get(n) is not None else [x.get() for x in self.note_vars[n]]
+                self.note_vars[n] = [tk.StringVar(value=nl[j] if j < len(nl) else "") for j in range(len(vals))]
                 self._render_key_rows(n)
                 self._key_typed(n)
                 n_keys += len(vals)
         for n, v in f.key_notes.items():
             if v is not None and n in self.note_vars:
-                self.note_vars[n].set(v)
+                nl = gm.note_list(v)
+                for j, nv in enumerate(self.note_vars[n]):
+                    nv.set(nl[j] if j < len(nl) else "")
         self._log(f"已匯入 {p}" + (f"（含 {n_keys} 把金鑰，按套用才寫入）" if n_keys else "（不含金鑰）"))
         self.update_diff()
 

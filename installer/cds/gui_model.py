@@ -643,6 +643,24 @@ def _devtools_cfg(lay: Layout, repo: Path) -> dict:
     return {}
 
 
+def note_list(v) -> list[str]:
+    """keyNotes[名稱] → 每把金鑰的帳號備註清單（與金鑰同順序）。字串＝只有第 1 把（舊格式）；去掉尾端的空白項。"""
+    items = [v] if isinstance(v, str) else (v if isinstance(v, list) else [])
+    out = [x.strip() if isinstance(x, str) else "" for x in items]
+    while out and not out[-1]:
+        out.pop()
+    return out
+
+
+def store_notes(kn: dict, name: str, v) -> None:
+    """寫回 keyNotes[名稱]：沒有就刪、一則存字串（與舊版相容）、多則存清單。"""
+    nl = note_list(v)
+    if not nl:
+        kn.pop(name, None)
+    else:
+        kn[name] = nl[0] if len(nl) == 1 else nl
+
+
 def read_state(lay: Layout, repo: Path = REPO, env=env_status, importer=video.default_importer, ffmpeg=video.ffmpeg_path,
                python: str | None = None) -> dict:
     """畫面的唯一真相來源。python：exe 模式傳系統 Python 路徑（None＝找不到）。"""
@@ -671,7 +689,8 @@ def read_state(lay: Layout, repo: Path = REPO, env=env_status, importer=video.de
         vals = web.keys_of(local, name)  # 0.48.0：每個名稱可存多把，依序輪替
         keys[name] = {"label": label, "kind": kind, "note": note, "url": url, "present": bool(vals), "values": vals,  # values 只給畫面輸入框用，不可寫進紀錄
                       "mode": web.key_mode(local, name) if kind == "search" else None,
-                      "account": str((local.get("keyNotes") or {}).get(name) or "")}  # 使用者自填：這把金鑰是哪個帳號申請的
+                      "accounts": note_list((local.get("keyNotes") or {}).get(name)),  # 0.48.1：每把金鑰各自的帳號備註，與 values 同順序
+                      "account": (note_list((local.get("keyNotes") or {}).get(name)) or [""])[0]}  # 第一把的備註（舊欄位，相容用）
     vcfg = {}
     vp = lay.payload / "config" / "video.json"
     if vp.exists():
@@ -809,7 +828,7 @@ class Form:
     devtools_enabled: bool = False
     keys: dict = field(default_factory=dict)           # name -> None（不變）| [值, …] 完整清單（[]＝清掉；0.48.0 起可多把）
     key_modes: dict = field(default_factory=dict)      # name -> fallback|always
-    key_notes: dict = field(default_factory=dict)      # name -> None（不變）| "帳號備註"（""＝清除）
+    key_notes: dict = field(default_factory=dict)      # name -> None（不變）| [第 1 把的備註, 第 2 把的…]（字串＝只有第 1 把；全空＝清除）
     thresholds: dict = field(default_factory=lambda: dict(DEFAULT_THRESHOLDS))
     download_dir: str = ""
     chrome_default_enabled: bool | None = None
@@ -931,8 +950,9 @@ def diff(state: dict, form: Form) -> list[Change]:
         if state["keys"].get(n, {}).get("mode") and m != state["keys"][n]["mode"]:
             ch.append(Change("keys", f"{state['keys'][n]['label']} 金鑰模式 → {dict(fallback='免費優先', always='一律用金鑰', free='只用免金鑰').get(m, m)}"))
     for n, v in form.key_notes.items():
-        if v is not None and n in state["keys"] and str(v).strip() != state["keys"][n].get("account", ""):
-            ch.append(Change("keys", f"{state['keys'][n]['label']} 帳號備註 → {str(v).strip() or '（清除）'}"))
+        if v is not None and n in state["keys"] and note_list(v) != note_list(state["keys"][n].get("accounts")):
+            nl = note_list(v)
+            ch.append(Change("keys", f"{state['keys'][n]['label']} 帳號備註 → " + ("、".join(f"#{i + 1} {x or '（空）'}" for i, x in enumerate(nl)) if len(nl) > 1 else (nl or ["（清除）"])[0])))
     for k in ("fiveHour", "sevenDay"):
         if float(form.thresholds.get(k, state["thresholds"][k])) != float(state["thresholds"][k]):
             ch.append(Change("thresholds", f"用量門檻 {'5 小時' if k == 'fiveHour' else '7 天'}：{state['thresholds'][k]}% → {form.thresholds[k]}%"))
@@ -1019,15 +1039,13 @@ def apply_form(lay: Layout, python: str, state: dict, form: Form, log, repo: Pat
             local["skillOverrides"] = False
         web.save_local(lay, local)
         log(f"claude.ai 同步 skill 自動設定 → {'開' if form.skill_managed else '關'}（local.json skillOverrides；下面的更新會照它補上或移除）")
-    notes = {n: str(v).strip() for n, v in form.key_notes.items() if v is not None and n in state["keys"] and str(v).strip() != state["keys"][n].get("account", "")}
+    notes = {n: note_list(v) for n, v in form.key_notes.items()
+             if v is not None and n in state["keys"] and note_list(v) != note_list(state["keys"][n].get("accounts"))}
     if notes:
         local = _local_strict(lay)
         kn = local.get("keyNotes") if isinstance(local.get("keyNotes"), dict) else {}
         for n, v in notes.items():
-            if v:
-                kn[n] = v
-            else:
-                kn.pop(n, None)
+            store_notes(kn, n, v)
         local["keyNotes"] = kn
         web.save_local(lay, local)
         log(f"金鑰帳號備註寫入 local.json：{'、'.join(notes)}")
@@ -1366,6 +1384,14 @@ def chrome_live_test(run=subprocess.run, timeout: int = 150, which=shutil.which)
 
 # ---------- 匯出／匯入、備份 ----------
 
+def _export_notes(state: dict, form: Form) -> dict:
+    out: dict = {}
+    for n, k in state["keys"].items():
+        v = form.key_notes.get(n)
+        store_notes(out, n, v if v is not None else k.get("accounts"))
+    return out
+
+
 def export_profile(state: dict, form: Form, include_keys: bool = False, current_keys: dict | None = None) -> dict:
     """開關、env、模式、門檻、下載資料夾、用量守門、Chrome 預設、金鑰帳號備註；include_keys=True 時另附金鑰明文（給搬到新裝置用，檔案要妥善保管）。
     不含環境安裝（ffmpeg、PowerShell 7、faster-whisper 是裝在系統裡的，匯入後在新裝置按安裝鈕）。"""
@@ -1376,8 +1402,7 @@ def export_profile(state: dict, form: Form, include_keys: bool = False, current_
          "sub_brief": dict(form.sub_brief),
          "mem_gb": float(form.mem_gb),
          "skill_managed": form.skill_managed, "skill_modes": dict(form.skill_modes),
-         "key_notes": {n: (form.key_notes.get(n) if form.key_notes.get(n) is not None else k.get("account", "")) for n, k in state["keys"].items()
-                       if (form.key_notes.get(n) if form.key_notes.get(n) is not None else k.get("account", ""))}}
+         "key_notes": _export_notes(state, form)}
     if include_keys:
         keys = {n: web.key_list(v) for n, v in (current_keys or {}).items()}
         for n, v in form.keys.items():  # 表單裡尚未套用的新值優先
@@ -1489,8 +1514,8 @@ def import_profile(form: Form, data: dict) -> Form:
                 f.keys[n] = web.key_list(v)
     if isinstance(data.get("key_notes"), dict):
         for n, v in data["key_notes"].items():
-            if n in KEY_INFO and isinstance(v, str):
-                f.key_notes[n] = v
+            if n in KEY_INFO and (isinstance(v, str) or (isinstance(v, list) and all(isinstance(x, str) for x in v))):
+                f.key_notes[n] = note_list(v)
     return f
 
 
