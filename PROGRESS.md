@@ -365,3 +365,12 @@
 - 驗證方式：14 份樣本（暫存於對話 scratchpad `vendor_pdfs/`，重開機可能被清）用 `regress.py` 新舊版逐張比對圖範圍／小節／init 設定；KSZ8863 36 張圖範圍歷次不變。端到端只用 Flash-Lite 測格式（沒跑 review），語意品質未評。
 - 已知限制（未做）：沒圖說的圖預設不擷取（`fig_uncaptioned` 對所有文件開會把表格、整頁文字也當圖，實測 12 份多出 1～18 張、混雜）→ 目前靠排版時列出「譯文有標記但原書找不到的圖」讓人決定；三張並排或局部雙欄的圖偶爾帶到鄰圖邊緣或另一欄文字（PCA9685 圖 13、ISL29125 圖 11）；Maxim、Nordic、Silicon Labs 等未實測。
 - 下一步：無指定待辦；使用者若要再加廠牌，流程同上（下載樣本→init＋figtest 檢查→修→14 份回歸→Flash-Lite 端到端→發版）。
+
+### 2026-12-08 多把金鑰輪替＋Gemini 依當下狀況排序（0.48.0，細節見 CHANGELOG）
+
+- 使用者原話：「我想要把視窗設定的各金鑰可以填不只一個……當有免金鑰可用還是優先使用，再換金鑰版，金鑰版也不能用再看看有沒有其他相同的但不同金鑰可用，直到都沒有才用其他替代金鑰」「gemini都優先使用適合使用且免費版能用的最高等模型，若額度用完不能用就直接換試下一把金鑰，直到每把金鑰的最高等模型都用完再用下一等模型」「要用成會去看當下的實際狀況」。
+- 決策：2026-12-08｜MCP 只帶第一把金鑰，多把輪替做在 websearch.py｜每多一個 MCP 伺服器每次請求多讀一份說明｜使用者確認「好，沒問題」
+- 決策：2026-12-08｜Gemini 等級＝官方價格頁付費輸出單價（Gemini 4 改元素命名，名稱看不出等級）；免費與否看價格頁 Free Tier；停用頁停用日已過不用｜aistudio.google.com/docs/pricing、/docs/deprecations
+- 查到：官方「Rate limits are applied per project, not per API key」——同專案多把金鑰共用額度（已寫進視窗說明、docs、gemini_pool status）。條款頁只抓到前 25,115 字，有沒有禁止多專案規避額度的條文未能確認。
+- 狀態：commit c336a11、tag v0.48.0 已推；全套 677 測試通過（skipped=4）；update＋verify 全部通過；真實呼叫 gemini_pool／doctrans ask／video ask 各 1 次成功；視窗實際加一把、刪除驗證過。
+- 未做：大改應由另一個 agent 獨立驗證——因用量守門（5 小時 91%）沒派，下次可補；Release 附件（exe、.sha256）推完 tag 後待確認；圖中標籤用 bulk（Flash-Lite 先）是我加的取捨，使用者若要一律最高等可改 doctrans KIND_PROFILE。
