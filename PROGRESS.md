@@ -379,5 +379,5 @@
 - v0.49.0 Release 附件 2 個（exe、.sha256）已確認（2026-12-08）。0.47.1（另一場對話的 websearch 限流誤判修正）沒有單獨打 tag，內容已包含在 v0.48.0 起的 Release。
 - 入口（下次接手先看）：`tools/keypool.py`（金鑰清單 key_list／load_keys、冷卻 Cooldown、測試額度 TestBudget、`status` 指令）、`tools/gemini_pool.py`（模型排序 Catalog、輪替 Pool、`status／refresh／reset`）；安裝器同規則在 `installer/cds/web.py` key_list／set_key_args／desired_registry；測試 `tests/test_keypool.py`。狀態檔（只在本機、只存金鑰指紋）：`<CLAUDE_HOME>/state/keypool.json`（冷卻）、`keypool-test.json`（測試用量、學到的額度）、`gemini-catalog.json`（價格頁與模型列表快取）。
 - 資安檢查（2026-12-08，使用者：「確定repo、Release、exe等都沒有敏感資訊及金鑰」）：以本機 local.json 的 21 把金鑰與 11 個帳號 email 逐值比對（不印出值）——repo 工作目錄、git 全歷史 2,672 個物件與 commit 訊息命中 0；local.json／websearch-servers.json／.env 從未進 git；常見金鑰格式（AIza、tvly-、ctx7sk-、sk-ant-、ghp_ 等）只找到 tests/test_cli.py 的假值 `tvly-SECRET-0123…`；v0.49.0 exe（雜湊與 .sha256 相符）原始內容與解開的 997 個壓縮區塊命中 0；Release 說明只有版本比較連結。
-- 待使用者決定：repo 是公開的，最早 3 個 commit（cad6afb、2e43262、f6c7ca0，2026-10-17）的作者 email 是使用者本人信箱，其餘 260 個用 123@gmail.com。要清掉得改寫 git 歷史並強制推送（不可逆、所有 tag 與其他裝置的 clone 都要重來），未做。
+- 已決定（2026-12-08，使用者：「不用清」）：repo 是公開的，最早 3 個 commit（cad6afb、2e43262、f6c7ca0，2026-10-17）的作者 email 是使用者本人信箱，其餘 260 個用 123@gmail.com。不改寫歷史，維持現狀。
 - 踩過的坑：Bash heredoc 寫 Python 時 `\` 會被吞一層（`\b` 變退格字元、`\n` 變真的換行）——含反斜線的程式碼改用 Edit 工具寫；截圖設定視窗前要確認 `screen.py focus` 真的切到前面（使用者在用 Chrome 時曾截到瀏覽器畫面、滾輪也捲到瀏覽器），使用者在用電腦時先別操作桌面。
