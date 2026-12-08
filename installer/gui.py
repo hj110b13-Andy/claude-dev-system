@@ -110,6 +110,186 @@ def _check_images(root, st) -> None:
     st.layout("TCheckbutton", [("Checkbutton.padding", {"sticky": "nswe", "children": [
         ("CdsCheck.indicator", {"side": "left", "sticky": ""}),
         ("Checkbutton.focus", {"side": "left", "sticky": "w", "children": [("Checkbutton.label", {"sticky": "nswe"})]})]})])
+class SmoothScroll:
+    """網頁式平滑捲動（0.52.0）。使用者：「上下滾動還是怪怪的，就不能用得像網頁一樣順暢嗎?」——0.49.0 每格滾輪瞬間跳 60px，看起來一頓一頓。
+    做法照瀏覽器：滾輪只把目標往前加，畫面用動畫每幀走剩餘距離的一部分（先快後慢）；動畫途中再滾就加長目標、從目前速度接著跑。
+    Chromium：「when a new input event comes in when the previous animation is running, we match the current velocity」（issues.chromium.org/issues/40455155）。
+    每幀走的比例依實際經過時間換算（電腦慢、一幀久，就走多一點），整段動畫時間不受重畫速度影響；下一幀的等待扣掉這幀已花的時間。
+    canvas 要設 yscrollincrement=1（以像素捲動）。step 是純函式，方便測試。"""
+
+    PX_PER_NOTCH = 60   # 每格滾輪（delta 120）的距離，與 0.49.0 相同
+    FRAME_MS = 16       # 目標約 60fps
+    EASE = 0.22         # 每 16ms 走剩餘距離的比例：約 150ms 走完 9 成
+
+    def __init__(self, canvas, clock=None):
+        self.canvas = canvas
+        self.clock = clock or time.perf_counter
+        self.left = 0.0   # 還沒捲完的像素（正＝往下）
+        self.frac = 0.0   # 不足 1 像素的零頭，留到下一幀
+        self.job = None
+        self.last = 0.0
+
+    @classmethod
+    def ratio(cls, dt_ms: float) -> float:
+        """經過 dt_ms 毫秒該走剩餘距離的多少比例（指數衰減，與幀率無關）。"""
+        dt = max(1.0, min(100.0, dt_ms))
+        return 1 - (1 - cls.EASE) ** (dt / cls.FRAME_MS)
+
+    @classmethod
+    def step(cls, left: float, frac: float, ratio: float | None = None) -> tuple[int, float, float]:
+        """一幀：回 (這幀捲幾像素, 剩下的距離, 新的零頭)。剩不到半像素就收尾。"""
+        if abs(left) < 0.5:
+            return 0, 0.0, 0.0
+        move = left * (cls.EASE if ratio is None else ratio)
+        if abs(move) < 1:  # 尾段至少走 1px，不會拖很久
+            move = 1.0 if left > 0 else -1.0
+        move = max(-abs(left), min(abs(left), move))
+        if abs(left - move) < 0.5:  # 最後一幀：剩下的連同零頭一次走完，否則每次捲動少 1px、越滾誤差越大
+            return round(left + frac), 0.0, 0.0
+        total = move + frac
+        px = int(total)
+        return px, left - move, total - px
+
+    def wheel(self, delta: int):
+        if self.left and (delta > 0) != (self.left < 0):  # 反方向滾：先停掉原本的動畫，跟瀏覽器一樣立刻轉向
+            self.left, self.frac = 0.0, 0.0
+        self.left += -delta / 120 * self.PX_PER_NOTCH
+        if self.job is None:
+            self.last = self.clock() - self.FRAME_MS / 1000  # 第一幀當作已過一幀，按下去立刻有反應
+            self._tick()
+
+    def _tick(self):
+        self.job = None
+        now = self.clock()
+        px, self.left, self.frac = self.step(self.left, self.frac, self.ratio((now - self.last) * 1000))
+        self.last = now
+        if px:
+            before = self.canvas.yview()
+            self.canvas.yview_scroll(px, "units")
+            if self.canvas.yview() == before:  # 已到頂或到底
+                self.left, self.frac = 0.0, 0.0
+                return
+        if self.left:
+            spent = (self.clock() - now) * 1000
+            self.job = self.canvas.after(max(1, int(self.FRAME_MS - spent)), self._tick)
+
+
+class SectionStack:
+    """設定頁的版面：每一區是畫布上畫的「卡片」（白底、細框、粗體標題），內容分成一段或多段框架，每段各自是畫布上的一個項目，
+    由這裡依序往下排（0.52.0）。
+    原因（實測 2026-12-08）：整頁放在同一個大框架時，Tk 每捲一次要移動框架裡全部元件，捲一幀的耗時跟總元件數成正比
+    （ttk 50／400／1600 個：4.9／12.6／50.7 ms；這台設定頁 396 個：37 ms，動畫只剩約 25fps）。拆成多個畫布項目後，
+    完全捲出畫面的項目被畫布暫時隱藏、不參與移動（1600 個分 40 塊：5.3 ms）；只把同一框架裡的元件分組巢狀仍要 23.7 ms，
+    所以元件多的區（金鑰 216 個、高 2047px）要再分段（part），卡片外框改畫在畫布上才接得起來。"""
+
+    PAD_L, PAD_R = 16, 20             # 卡片與畫布左右的距離
+    TOP, GAP_T, GAP_B, BOTTOM = 4, 10, 6, 12
+    TITLE_PAD = (12, 8, 4)            # 標題左、上、下留白
+
+    def __init__(self, canvas, on_width=None):
+        self.canvas = canvas
+        self.cards: list = []         # [{"title": 文字項目, "strip": 標題底色矩形, "box": 外框矩形, "parts": [(項目 id, 框架)]}]
+        self.part_x: dict = {}
+        self.heights: dict = {}
+        self.job = None
+        self.on_width = on_width
+        canvas.bind("<Configure>", self._on_canvas)
+
+    def card_width(self) -> int:
+        return max(200, self.canvas.winfo_width() - self.PAD_L - self.PAD_R)
+
+    def card(self, title: str) -> dict:
+        c = self.canvas
+        card = {"strip": c.create_rectangle(0, 0, 0, 0, fill=CARD, outline="", tags="sec"),
+                "box": c.create_rectangle(0, 0, 0, 0, fill=CARD, outline=BORDER, tags="sec"),
+                "title": c.create_text(0, 0, text=title, anchor="nw", fill="#1e3a8a", font=(base_font_name(), 12, "bold"),
+                                       width=self.card_width() - 24, tags="sec"),
+                "parts": []}
+        self.cards.append(card)
+        return card
+
+    def part(self, card: dict, padding=(18, 12, 18, 14)) -> ttk.Frame:
+        f = ttk.Frame(self.canvas, padding=padding)
+        it = self.canvas.create_window(0, 0, window=f, anchor="nw", width=self.card_width() - 2, tags="sec")
+        card["parts"].append((it, f))
+        f.bind("<Configure>", lambda e, f=f: self._sized(f, e.height), add="+")
+        self.schedule()
+        return f
+
+    def clear(self):
+        for card in self.cards:
+            for _it, f in card["parts"]:
+                f.destroy()
+        self.canvas.delete("sec")
+        self.cards, self.part_x, self.heights = [], {}, {}
+
+    def _sized(self, f, h):  # 捲動也會觸發 Configure（位置變），只有高度變了才重排
+        if self.heights.get(f) != h:
+            self.heights[f] = h
+            self.schedule()
+
+    def _on_canvas(self, _e=None):
+        w = self.card_width()
+        for card in self.cards:
+            self.canvas.itemconfigure(card["title"], width=w - 24)
+            for it, _f in card["parts"]:
+                self.canvas.itemconfigure(it, width=w - 2)
+        if self.on_width:
+            self.on_width()
+        self.schedule()
+
+    def schedule(self):
+        if self.job is None:
+            self.job = self.canvas.after_idle(self.layout)
+
+    def layout(self):
+        self.job = None
+        c, x0 = self.canvas, self.PAD_L
+        x1 = x0 + self.card_width()
+        tl, tt, tb = self.TITLE_PAD
+        y = self.TOP
+        for card in self.cards:
+            y += self.GAP_T
+            c.coords(card["title"], x0 + tl, y + tt)
+            bb = c.bbox(card["title"])
+            th = (bb[3] - bb[1]) if bb else 20
+            c.coords(card["strip"], x0, y, x1, y + tt + th + tb)
+            y += tt + th + tb
+            top = y
+            for it, f in card["parts"]:
+                c.coords(it, x0 + 1, y + 1)
+                self.part_x[f] = x0 + 1
+                y += f.winfo_reqheight()  # reqheight 在段落被隱藏（捲出畫面）時也準
+            c.coords(card["box"], x0, top, x1, y + 2)
+            y += 2 + self.GAP_B
+        c.configure(scrollregion=(0, 0, c.winfo_width(), y + self.BOTTOM))
+
+    def x_in_section(self, w) -> int:
+        """元件在畫布上的 x（相對位置相加，不用螢幕座標：捲出畫面的段落被隱藏時 winfo_rootx 不可靠）。"""
+        x = 0
+        while w is not None and w.master is not self.canvas:
+            x += w.winfo_x()
+            w = w.master
+        return x + self.part_x.get(w, self.PAD_L)
+
+    @staticmethod
+    def align_columns(parts: list, cols) -> None:
+        """同一區分成多段時，各段自己的網格欄寬不同步；取每欄在所有段裡最寬的元件，設成每段的最小欄寬，讓欄位對齊。"""
+        need: dict = {}
+        for p in parts:
+            for w in p.grid_slaves():
+                gi = w.grid_info()
+                if int(gi.get("columnspan", 1)) != 1 or int(gi["column"]) not in cols:
+                    continue
+                padx = gi.get("padx", 0)
+                vals = [int(v) for v in (padx if isinstance(padx, (tuple, list)) else str(padx).split())] or [0]
+                pad = sum(vals) if len(vals) == 2 else vals[0] * 2  # 單一數字＝左右各一份
+                need[int(gi["column"])] = max(need.get(int(gi["column"]), 0), w.winfo_reqwidth() + pad)
+        for p in parts:
+            for col, wd in need.items():
+                p.columnconfigure(col, minsize=wd)
+
+
 def _hide_subprocess_consoles():
     """Windows 視窗程式開 console 子程序（py、claude.cmd、pwsh、winget、pip…）會各閃一個黑色終端機；
     把 CREATE_NO_WINDOW 加進所有 Popen（subprocess.run／check_output 都走它）。只影響本程式開的子程序，輸出仍照常擷取。"""
@@ -250,16 +430,16 @@ class App:
         body.pack(fill="both", expand=True)
         canvas = tk.Canvas(body, highlightthickness=0, bg=BG, yscrollincrement=1)  # 以像素捲動才平順
         vsb = ttk.Scrollbar(body, orient="vertical", command=canvas.yview)
-        self.inner = ttk.Frame(canvas, padding=(12, 4, 16, 12), style="Page.TFrame")
-        self.inner.bind("<Configure>", lambda e: (canvas.configure(scrollregion=canvas.bbox("all")), self._fit_notes()))
-        self.win = canvas.create_window((0, 0), window=self.inner, anchor="nw")
+        # 各區直接放在畫布上（見 SectionStack）；self.inner 是區塊的父元件＝畫布本身。
         # 內容區寬度跟著視窗，長文字才會在視窗內換行而不是被截掉；版面變動後重算每個說明文字的換行寬
+        self.inner = canvas
         self.notes: list = []
-        canvas.bind("<Configure>", lambda e: (canvas.itemconfigure(self.win, width=e.width), self._fit_notes()))
+        self.stack = SectionStack(canvas, on_width=self._fit_notes)
         canvas.configure(yscrollcommand=vsb.set)
         canvas.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
         self.canvas = canvas
+        self.smooth = SmoothScroll(canvas)
 
         def wheel(e):  # 只在滑鼠位於上方設定區時捲動；在底下的紀錄區滾輪不影響上面
             w = e.widget
@@ -297,24 +477,12 @@ class App:
         self.log.bind("<MouseWheel>", lambda e: (self.log.yview_scroll(-int(e.delta / 120), "units"), "break")[1])
 
     def _wheel(self, delta: int):
-        """0.49.0 使用者：「視窗上下滾動的時候會有點延遲，看起來怪怪的」。原本每格滾輪跳 1/10 視窗高、觸控板的小幅度被取整成 0，
-        事件又逐一重畫。改成累積滾動量、每個空檔只捲一次（以像素為單位，每格 60 像素）。"""
-        self._wheel_acc = getattr(self, "_wheel_acc", 0) + delta
-        if not getattr(self, "_wheel_job", None):
-            self._wheel_job = self.root.after(8, self._wheel_flush)
+        self.smooth.wheel(delta)
 
-    def _wheel_flush(self):
-        self._wheel_job = None
-        px = int(-self._wheel_acc / 120 * 60)
-        self._wheel_acc = 0
-        if px:
-            self.canvas.yview_scroll(px, "units")
-
-    def _section(self, title: str) -> ttk.LabelFrame:
-        """每一區：白色區塊＋細框線、粗體大標、區內留白加大（0.49.0 改版：原本灰底＋分隔線，使用者覺得陽春）。"""
-        f = ttk.LabelFrame(self.inner, text=f" {title} ", padding=(18, 12, 18, 14))
-        f.pack(fill="x", pady=(10, 6), padx=4)
-        return f
+    def _section(self, title: str) -> ttk.Frame:
+        """每一區：白色區塊＋細框線、粗體大標、區內留白加大（0.49.0 改版：原本灰底＋分隔線，使用者覺得陽春）。
+        0.52.0 起卡片畫在畫布上、回傳的是內容段落（見 SectionStack）；元件很多的區用 stack.part 再分段。"""
+        return self.stack.part(self.stack.card(title))
 
     def _flow(self, parent, pady):
         """一橫列放不下就自動換行的容器：items 是一組一組不可拆開的元件（每組是一個 Frame 或單一元件），
@@ -370,19 +538,23 @@ class App:
         self._fit_job = None
         try:
             self.root.update_idletasks()  # 先讓版面定位，rootx 才準
-            right = self.inner.winfo_rootx() + self.inner.winfo_width() - 56  # 留出捲軸與邊框，字不貼邊
+            right = self.canvas.winfo_width() - 56  # 留出捲軸與邊框，字不貼邊
+            changed = False
             for lb in self.notes:
                 if not lb.winfo_exists():
                     continue
-                avail = right - lb.winfo_rootx()
+                avail = right - self.stack.x_in_section(lb)
                 if avail > 0 and abs(int(lb.cget("wraplength")) - avail) > 8:
                     lb.configure(wraplength=max(140, avail))
+                    changed = True
+            if changed:  # 捲出畫面的區塊高度變了不會收到 Configure，這裡主動重排
+                self.root.update_idletasks()
+                self.stack.layout()
         except tk.TclError:
             pass
 
     def _rebuild(self):
-        for w in self.inner.winfo_children():
-            w.destroy()
+        self.stack.clear()
         self.notes = []
         s, f = self.state, self.form
         self.key_vars.clear(); self.key_frames.clear(); self.key_dirty.clear(); self.key_status.clear(); self.mode_vars.clear(); self.mode_boxes.clear(); self.server_vars.clear(); self.env_vars.clear()
@@ -588,7 +760,10 @@ class App:
         self._note(df, "語言伺服器：" + ("、".join(f"{b} {MARK[v]}" for b, v in dv["lsp"].items()) or "（無）"), wrap=500, row=0, column=1, sticky="w", padx=8)
 
         # 金鑰
-        kf = self._section(f"金鑰（存本機 local.json，不進 repo；框內是目前的值，改了才會更新；搜尋類預設「免費優先」）　共 {len(s['keys'])} 種：已設定 {sum(1 for k in s['keys'].values() if k['present'])}、未設定 {sum(1 for k in s['keys'].values() if not k['present'])}")
+        kcard = self.stack.card(f"金鑰（存本機 local.json，不進 repo；框內是目前的值，改了才會更新；搜尋類預設「免費優先」）　共 {len(s['keys'])} 種：已設定 {sum(1 for k in s['keys'].values() if k['present'])}、未設定 {sum(1 for k in s['keys'].values() if not k['present'])}")
+        # 每種金鑰一段（SectionStack.part），捲動時看不到的段落不參與移動；各段欄寬最後用 align_columns 對齊
+        kf = self.stack.part(kcard, padding=(18, 12, 18, 4))
+        kparts = [kf]
         hdr = ("", 9, "bold")
         ttk.Label(kf, text="名稱", font=hdr).grid(row=0, column=0, sticky="w")
         ttk.Label(kf, text="狀態", font=hdr).grid(row=0, column=1, sticky="w")
@@ -598,7 +773,10 @@ class App:
         self.note_vars: dict[str, list[tk.StringVar]] = {}  # 0.48.1：與 key_vars[n] 同長度、同順序
         self.note_orig: dict[str, list[str]] = {}
         for idx, (n, k) in enumerate(s["keys"].items()):
-            i = 2 * idx + 1  # 每個名稱兩列：第一列欄位，第二列整寬說明（右側窄欄會把說明擠成一個字一行）
+            kf = self.stack.part(kcard, padding=(18, 0, 18, 0))
+            kparts.append(kf)
+            kf.columnconfigure(7, weight=1)
+            i = 0  # 每個名稱兩列：第一列欄位，第二列整寬說明（右側窄欄會把說明擠成一個字一行）
             ttk.Label(kf, text=f"{k['label']}（{n}）").grid(row=i, column=0, sticky="nw", pady=(2, 0))
             vals = list(k.get("values") or [])
             self.key_status[n] = tk.StringVar(value=self._key_status_text(vals, vals))
@@ -625,8 +803,11 @@ class App:
                 ttk.Label(kf, text="只能用金鑰", foreground="#555").grid(row=i, column=5, sticky="nw", pady=(4, 0))
             ttk.Button(kf, text="註冊網頁", width=8, command=lambda u=k["url"]: webbrowser.open(u)).grid(row=i, column=6, padx=4, sticky="n")
             self._note(kf, k["note"], wrap=900, row=i + 1, column=0, columnspan=8, sticky="w", padx=(24, 0), pady=(0, 6))
-        kf.columnconfigure(7, weight=1)
-        self._note(kf, "多把金鑰：免金鑰版先用，再依序用第 1、2…把，同一家全部不能用才換別家；Gemini 是「最高等模型 × 每把金鑰」都用完才降一級（額度以 Google 專案計算，同一專案的多把金鑰共用額度，要不同專案才有用）；MCP 只帶第一把，其餘由 websearch.py 輪替；「只能用金鑰」＝此服務沒有免金鑰版；「免費優先」＝免金鑰版與金鑰版並存、撞限流才用金鑰（沒填金鑰時不可選）；「只用免金鑰」＝金鑰留著不註冊；每多註冊一個金鑰版，每次工具呼叫約多讀 1,900 token 的伺服器說明（五個約 9,400，2026-11-01 實測）；「註冊網頁」開官方申請頁，金鑰免費；「測試」對 parallel／exa／tavily 會真的用掉 1 次搜尋額度", wrap=1200, row=2 * len(s["keys"]) + 1, column=0, columnspan=8, sticky="w", pady=(6, 0))
+        kf = self.stack.part(kcard, padding=(18, 0, 18, 14))
+        kparts.append(kf)
+        self.key_parts = kparts
+        self._align_keys()
+        self._note(kf, "多把金鑰：免金鑰版先用，再依序用第 1、2…把，同一家全部不能用才換別家；Gemini 是「最高等模型 × 每把金鑰」都用完才降一級（額度以 Google 專案計算，同一專案的多把金鑰共用額度，要不同專案才有用）；MCP 只帶第一把，其餘由 websearch.py 輪替；「只能用金鑰」＝此服務沒有免金鑰版；「免費優先」＝免金鑰版與金鑰版並存、撞限流才用金鑰（沒填金鑰時不可選）；「只用免金鑰」＝金鑰留著不註冊；每多註冊一個金鑰版，每次工具呼叫約多讀 1,900 token 的伺服器說明（五個約 9,400，2026-11-01 實測）；「註冊網頁」開官方申請頁，金鑰免費；「測試」對 parallel／exa／tavily 會真的用掉 1 次搜尋額度", wrap=1200, row=0, column=0, columnspan=8, sticky="w", pady=(6, 0))
 
         # Chrome
         c0 = s["chrome"]
@@ -723,6 +904,11 @@ class App:
         if not cur:
             return "將清除" if orig else "未設定"
         return f"將更新（{len(cur)} 把）" if len(cur) > 1 else "將更新"
+
+    def _align_keys(self):
+        """金鑰區各段的欄位對齊（每列元件寬度固定，建立時對齊一次即可；加減金鑰只改那一段的高度）。"""
+        self.root.update_idletasks()
+        SectionStack.align_columns(self.key_parts, range(0, 7))
 
     def _render_key_rows(self, n):
         """重畫某個名稱的金鑰列：每把一列（輸入框、顯示、測試、刪除），最後一顆「＋ 再加一把」。"""
@@ -1341,9 +1527,10 @@ class App:
         cv.bind("<Configure>", resize)
         grid.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
 
+        smooth = SmoothScroll(cv)
+
         def wheel(e):
-            px = round(e.delta / 2)  # 每格（120）60 像素，與主視窗相同；觸控板的小幅度照比例、至少 1 像素
-            cv.yview_scroll(-(px or (1 if e.delta > 0 else -1)), "units")
+            smooth.wheel(e.delta)
             return "break"
         w.bind("<MouseWheel>", wheel)  # 主視窗的滾輪綁在 root 上，這裡在次視窗自己處理，不會捲到後面的設定頁
 
