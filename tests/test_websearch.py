@@ -110,6 +110,13 @@ class Parsing(unittest.TestCase):
         self.assertEqual(ws.parse_response('{"id":2,"result":{}}', "application/json", 2)["id"], 2)
         self.assertIsNone(ws.parse_response("", "application/json", 2))
 
+    def test_rate_limit_word_in_long_result_is_not_limit(self):
+        body = "1. Rate limits | Gemini API\n" +"Rate limits apply per project, not per API key. " * 40
+        self.assertFalse(ws.looks_limited(body, False))  # 正常結果內文提到 rate limit 不算限流（2026-12-08 誤判）
+        self.assertTrue(ws.looks_limited("Error: rate limit exceeded, too many requests", False))  # 短的錯誤訊息照算
+        self.assertTrue(ws.looks_limited(body, True))  # 伺服器標 isError 照算
+        self.assertTrue(ws.looks_limited('{"error":"monthly_cap_reached_bonus_eligible"}' + " x" * 800, False))  # 額度專用字樣長短都算
+
     def test_is_error_raises_call_error(self):
         saved = ws._post
         ws._post = lambda url, body, h, sid=None, timeout=60: (

@@ -43,6 +43,19 @@ LIMIT_HTTP = {402, 429, 500, 502, 503, 504}
 # 伺服器回 200 但內容是「額度用完／限流」的說法（tavily keyless 實測：2026-11-25 回 daily_cap_reached、2026-12-01 回 monthly_cap_reached_bonus_eligible，isError 都沒設）
 LIMIT_TEXT = re.compile(r"(?:daily|monthly|weekly)_cap_reached|rate.?limit|too many requests|quota (?:exceeded|reached)|credits? (?:exhausted|insufficient)"
                         r"|insufficient credits|payment required|upgrade your plan", re.I)
+# 「rate limit／too many requests」也常出現在正常搜尋結果的內文（查「Gemini rate limits」整頁都是這個詞，2026-12-08 實測 exa／tavily 6 家全被誤判成限流）：
+# 成功回應（沒有 isError）只認額度專用字樣，或整份很短、像錯誤訊息的回應才看一般字樣
+LIMIT_STRONG_TEXT = re.compile(r"(?:daily|monthly|weekly)_cap_reached|quota (?:exceeded|reached)|credits? (?:exhausted|insufficient)"
+                               r"|insufficient credits|payment required|upgrade your plan", re.I)
+LIMIT_SHORT_MAX = 600  # 自己定的：錯誤訊息通常一兩百字，正常結果至少上千字
+
+
+def looks_limited(text: str, is_error: bool) -> bool:
+    """回應內容是不是限流／額度用完（純函式，有測試）。"""
+    head = text[:2000]
+    if is_error or len(text.strip()) <= LIMIT_SHORT_MAX:
+        return bool(LIMIT_TEXT.search(head))
+    return bool(LIMIT_STRONG_TEXT.search(head))
 KEEP_DAYS = 7  # 自己定的：存檔結果保留 7 天
 
 
@@ -151,7 +164,7 @@ def result_text(result: dict) -> str:
 def call_tool(spec: dict, tool: str, args: dict) -> str:
     r = rpc(spec, "tools/call", {"name": tool, "arguments": args})
     text = result_text(r)
-    if LIMIT_TEXT.search(text[:2000]):
+    if looks_limited(text, bool(r.get("isError"))):
         raise LimitError(text[:200].replace("\n", " "))
     if r.get("isError"):
         raise CallError(text[:300].replace("\n", " "))

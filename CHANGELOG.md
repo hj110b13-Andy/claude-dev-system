@@ -2,6 +2,12 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.47.1（2026-12-08）
+
+使用者：「內建搜尋工具的額度都用完了，真的都用完了嗎?免金鑰跟金鑰都是?」——實測沒用完：查「Gemini API rate limits」時 exa、tavily 免金鑰與金鑰版都正常回傳結果，但結果內文滿是「rate limit」，被 `LIMIT_TEXT` 當成限流，6 個來源全部誤判、整串失敗。
+
+- websearch：成功回應（沒有 isError）只認額度專用字樣（`*_cap_reached`、quota exceeded、credits exhausted、payment required 等）；「rate limit／too many requests」這類一般字樣只在回應很短（≤600 字，像錯誤訊息）或伺服器標 isError 時才算限流（`looks_limited`）。測試 `test_rate_limit_word_in_long_result_is_not_limit`。
+
 ## 0.47.0（2026-12-07）
 
 使用者：「也幫我支援 onsemi、Microchip 舊 Atmel 的規格書格式」「一樣要下載的你自己用，不用問我」——實測 onsemi NCP1117、LM358（onsemi.com）與 Microchip（原 Atmel）ATtiny25/45/85、AT24C256C（microchip.com）。
