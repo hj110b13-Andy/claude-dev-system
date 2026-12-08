@@ -35,6 +35,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import keypool  # noqa: E402  測試模式的金鑰額度上限（0.49.0）
+
 PROTO = "2025-06-18"
 UA = "cds-websearch/0.29"
 TIMEOUT = 60
@@ -211,6 +214,12 @@ def run_chain(reg: dict, order: list, build, log=print):
             if not spec:
                 continue
             tool, args = build(svc)
+            if name != svc and keypool.test_mode():  # 測試模式：金鑰版每把最多用額度的 20%（免金鑰版不計）
+                tb = keypool.TestBudget(svc)
+                if not tb.allow(name):
+                    tried.append(f"{name}：測試額度（20%）已用完")
+                    continue
+                tb.spend(name)
             try:
                 return name, call_tool(spec, tool, args)
             except LimitError as e:

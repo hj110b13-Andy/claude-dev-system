@@ -131,6 +131,18 @@ urllib.request.urlopen(url, context=ctx)
 
 為什麼是 3 次不是「幾分鐘後」：Claude 沒有可靠的時鐘，次數才判得準；要改只動這個數字。exa 的金鑰版額度用完回 402：走第 5 條換索引，免金鑰版 `exa` 仍可用，不必清掉金鑰（下月 1 日自動恢復）。
 
+## 2d. 金鑰輪替與測試額度（0.49.0，本機與各專案通用）
+
+使用者 2026-12-08：「讓每個專案或是該本機全域每次使用這些金鑰時，都能照著前面我說的金鑰規則來走，能用全部每一把金鑰，也知道怎麼輪替」「若要測試的話，最多只能用總用量的20%，避免影響到真正要使用的時候」（確認：指外部金鑰額度，各服務、各金鑰分開算）。
+
+1. **順序**：免金鑰版 → 同服務金鑰第 1、2…把 → 同服務全部不能用才換替代服務。換下一把的時機：額度用完（429、402、403 quota、回應寫 cap reached／已經到期）或金鑰無效（401、API key not valid）。503／5xx 是服務忙：同一把等一下重試一次，不要逐把撞。
+2. **Gemini**：模型高→低在外圈、金鑰在內圈；模型順序依當下模型列表與官方價格頁，不寫死（`tools/gemini_pool.py`）。當日額度用完的「金鑰×模型」冷卻到太平洋時間午夜。額度以 Google 專案計算，同專案的多把金鑰共用額度。
+3. **金鑰來源**：本機一律讀 `local.json` 的 `keys[名稱]`（字串或清單）。各專案：
+   - Python 專案：`sys.path.insert(0, ~/.claude/claude-dev-system/tools)` 後 `import keypool`（`load_keys`、`Cooldown`、`TestBudget`）或 `import gemini_pool`（`Pool().generate(...)`），不要自己再寫一套。
+   - 其他語言或部署到雲端（Vercel、Cloudflare 等）的專案：把全部金鑰放進環境變數（`GEMINI_API_KEYS=k1,k2,…` 或 `GEMINI_API_KEY_1`、`_2`…），程式照第 1、2 條自己輪替，並寫測試證明「第 1 把 429 會換第 2 把」。只放一把是錯的。
+   - 專案原本只讀單一金鑰的，下次動到那段程式時一併改成多把。
+4. **測試額度（20%）**：只要是測試（驗證功能、試 API、跑評測、示範），先設 `CDS_KEY_TEST=1`。本系統工具（gemini_pool、websearch、video）會記每個服務每把金鑰（Gemini 每個模型）用了幾次，超過額度的 20% 就不用那一把；`py -3 ~/.claude/claude-dev-system/tools/keypool.py status` 看各服務把數、冷卻與本期測試用量。額度數字在 `keypool.QUOTAS`（附來源），Gemini 撞到當日上限時會從 429 的 `quotaValue` 學到真實上限；不知道額度的服務每天只給測 1 次。自己用 curl／瀏覽器試 API 也算測試：先看 status 的本期用量，自己控制在 20% 內。設定視窗的「測試」按鈕每按一次用 1 次額度。
+
 ## 3. 即時數值開放 API（免金鑰、免費）
 
 直接 `WebFetch`；回覆時附上來源與資料時間。要帶自訂 User-Agent 的來源（Nominatim、SEC）用 Bash `curl -A` 代替。

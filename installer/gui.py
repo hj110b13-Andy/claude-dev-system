@@ -30,8 +30,86 @@ MODE_LABEL = {"fallback": "免費優先", "always": "一律用金鑰", "free": "
 MODE_VALUE = {v: k for k, v in MODE_LABEL.items()}
 
 
+# 0.49.0 使用者：「字體也很擠又不好看」「現在感覺太細了不清楚」。依序取第一個有裝的：
+# Noto Sans TC Medium（思源黑體中等粗細，筆畫清楚、行距寬）→ Noto Sans TC → 微軟正黑體 UI（Windows 內建）。
+# 不可寫死「Microsoft JhengHei」：這台實測 Tk 字型清單沒有它，會被換成細字型。
+FONT_CHOICES = ("Noto Sans TC Medium", "Noto Sans TC", "Microsoft JhengHei UI", "Microsoft YaHei UI", "Segoe UI")
+_FONT: list = []
+
+
 def base_font_name() -> str:
-    return "Microsoft JhengHei UI" if sys.platform == "win32" else ""
+    if not _FONT:
+        try:
+            import tkinter.font as tkfont
+            have = set(tkfont.families())
+        except (tk.TclError, RuntimeError):  # 還沒有 Tk 視窗
+            return ""
+        _FONT.append(next((f for f in FONT_CHOICES if f in have), ""))
+    return _FONT[0]
+
+
+# 0.49.0 配色（使用者：「整體視窗現在看起來很陽春」）：淺灰底、白色區塊、藍色重點
+BG, CARD, FG, MUTED, ACCENT, ACCENT_DARK, BORDER = "#f3f5f8", "#ffffff", "#1f2933", "#5f6b7a", "#2563eb", "#1d4ed8", "#d5dbe3"
+
+
+def apply_theme(root) -> None:
+    """ttk 樣式的唯一來源。clam 主題才能自訂按鈕與框線顏色（Windows 預設 vista 主題不行）。"""
+    name = base_font_name()
+    base = (name, 10)
+    st = ttk.Style(root)
+    try:
+        st.theme_use("clam")
+    except tk.TclError:
+        pass
+    root.configure(bg=BG)
+    root.option_add("*Font", base)
+    # 元件預設白底（都在白色區塊裡）；頁面外框（標題列、按鈕列、捲動區）用 Page.* 灰底
+    st.configure(".", background=CARD, foreground=FG, font=base, bordercolor=BORDER, focuscolor=ACCENT)
+    st.configure("TFrame", background=CARD)
+    st.configure("Page.TFrame", background=BG)
+    st.configure("TLabel", background=CARD, foreground=FG, padding=(0, 2))
+    st.configure("Page.TLabel", background=BG)
+    st.configure("TLabelframe", background=CARD, bordercolor=BORDER, relief="solid", borderwidth=1)
+    st.configure("TLabelframe.Label", background=CARD, foreground="#1e3a8a", font=(name, 12, "bold"), padding=(2, 0, 2, 4))
+    st.configure("TButton", padding=(12, 5), background="#e9edf3", foreground=FG, bordercolor=BORDER, relief="flat")
+    st.map("TButton", background=[("pressed", "#d3dae4"), ("active", "#dde3eb")], bordercolor=[("focus", ACCENT)])
+    st.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT, font=(name, 10, "bold"))
+    st.map("Accent.TButton", background=[("pressed", ACCENT_DARK), ("active", ACCENT_DARK)], foreground=[("disabled", "#e5e7eb")])
+    st.configure("TCheckbutton", background=CARD, padding=(2, 4), indicatorbackground="#ffffff", indicatorforeground=ACCENT)
+    st.map("TCheckbutton", background=[("active", CARD)], indicatorbackground=[("selected", "#ffffff")])
+    st.configure("TEntry", fieldbackground="#ffffff", bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER, padding=(6, 4))
+    st.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)])
+    st.configure("TCombobox", fieldbackground="#ffffff", background="#e9edf3", bordercolor=BORDER, padding=(6, 3), arrowsize=14)
+    st.map("TCombobox", fieldbackground=[("readonly", "#ffffff"), ("disabled", "#eef1f5")],  # 唯讀下拉在 clam 是灰底，看起來像不能用
+           selectbackground=[("readonly", "#ffffff")], selectforeground=[("readonly", FG)], bordercolor=[("focus", ACCENT)])
+    st.configure("TSpinbox", fieldbackground="#ffffff", bordercolor=BORDER, padding=(6, 3), arrowsize=12)
+    st.configure("TSeparator", background=BORDER)
+    st.configure("Vertical.TScrollbar", background="#cfd6df", troughcolor=BG, bordercolor=BG, arrowcolor=MUTED, gripcount=0)
+    st.configure("Page.TCheckbutton", background=BG)
+    _check_images(root, st)
+
+
+def _check_images(root, st) -> None:
+    """勾選框改成自己畫的圖：clam 主題打勾時畫「✕」，看起來像「不要」。未勾＝白底灰框；勾＝藍底白勾。"""
+    n = 16
+
+    def box(fill, border, tick):
+        img = tk.PhotoImage(master=root, width=n + 6, height=n)  # 右邊 6 像素透明，文字不貼著框
+        img.put(border, to=(0, 0, n, n))
+        img.put(fill, to=(1, 1, n - 1, n - 1))
+        if tick:  # 白色勾：左短右長，線寬 2
+            for x, y in [(4, 8), (5, 9), (6, 10), (7, 11), (8, 10), (9, 9), (10, 8), (11, 7), (12, 6), (12, 5)]:
+                img.put(tick, to=(x, y, x + 1, y + 2))
+        return img
+    off, on, dis = box("#ffffff", "#9aa5b1", None), box(ACCENT, ACCENT, "#ffffff"), box("#eef1f5", "#c3cad3", None)
+    root._cds_check_imgs = (off, on, dis)  # 留住參照，不然圖會被回收
+    try:
+        st.element_create("CdsCheck.indicator", "image", off, ("disabled", dis), ("selected", on))
+    except tk.TclError:
+        return  # 同一個 Tk 已建過
+    st.layout("TCheckbutton", [("Checkbutton.padding", {"sticky": "nswe", "children": [
+        ("CdsCheck.indicator", {"side": "left", "sticky": ""}),
+        ("Checkbutton.focus", {"side": "left", "sticky": "w", "children": [("Checkbutton.label", {"sticky": "nswe"})]})]})])
 def _hide_subprocess_consoles():
     """Windows 視窗程式開 console 子程序（py、claude.cmd、pwsh、winget、pip…）會各閃一個黑色終端機；
     把 CREATE_NO_WINDOW 加進所有 Popen（subprocess.run／check_output 都走它）。只影響本程式開的子程序，輸出仍照常擷取。"""
@@ -84,12 +162,7 @@ class App:
             root.state("zoomed")
         except tk.TclError:
             root.geometry(f"{root.winfo_screenwidth() - 40}x{root.winfo_screenheight() - 80}+20+20")
-        base_font = ("Microsoft JhengHei UI", 11) if sys.platform == "win32" else ("", 11)
-        root.option_add("*Font", base_font)
-        st = ttk.Style(root)
-        for cls in (".", "TLabel", "TButton", "TCheckbutton", "TEntry", "TCombobox", "TSpinbox"):
-            st.configure(cls, font=base_font)
-        st.configure("TLabelframe.Label", font=(base_font[0], 12, "bold"), foreground="#1f4e79")
+        apply_theme(root)
         self._build()
         self.refresh()
         root.protocol("WM_DELETE_WINDOW", self.on_close)  # 有未套用的變更時關閉要先問
@@ -159,24 +232,24 @@ class App:
     # ---------- 版面 ----------
     def _build(self):
         r = self.root
-        top = ttk.Frame(r, padding=8)
+        top = ttk.Frame(r, padding=(12, 10, 12, 6), style="Page.TFrame")
         top.pack(fill="x")
         self.title_var = tk.StringVar()
-        ttk.Label(top, textvariable=self.title_var, font=("", 12, "bold")).pack(side="left")
-        sub = ttk.Frame(r, padding=(8, 0, 8, 4))  # 第二列：設定目錄與提醒，不跟右邊的按鈕擠同一列（使用者截圖：按鈕被擠出畫面）
+        ttk.Label(top, textvariable=self.title_var, font=(base_font_name(), 13, "bold"), foreground="#1e3a8a", style="Page.TLabel").pack(side="left")
+        sub = ttk.Frame(r, padding=(12, 0, 12, 4), style="Page.TFrame")  # 第二列：設定目錄與提醒，不跟右邊的按鈕擠同一列（使用者截圖：按鈕被擠出畫面）
         sub.pack(fill="x")
         self.sub_var = tk.StringVar()
-        ttk.Label(sub, textvariable=self.sub_var, foreground="#8a4b00", wraplength=1400, justify="left").pack(side="left")
+        ttk.Label(sub, textvariable=self.sub_var, foreground="#8a4b00", wraplength=1400, justify="left", style="Page.TLabel").pack(side="left")
         ttk.Button(top, text="重新整理（重讀狀態）", command=self.refresh).pack(side="right")
         ttk.Button(top, text="檢查（verify）", command=self.do_verify).pack(side="right", padx=4)
         ttk.Button(top, text="自我測試（快測 3 題／全部 11 題）", command=self.do_selftest).pack(side="right", padx=4)
         ttk.Button(top, text="檢查更新", command=self.do_check_update).pack(side="right", padx=4)
 
-        body = ttk.Frame(r)
+        body = ttk.Frame(r, style="Page.TFrame")
         body.pack(fill="both", expand=True)
-        canvas = tk.Canvas(body, highlightthickness=0)
+        canvas = tk.Canvas(body, highlightthickness=0, bg=BG, yscrollincrement=1)  # 以像素捲動才平順
         vsb = ttk.Scrollbar(body, orient="vertical", command=canvas.yview)
-        self.inner = ttk.Frame(canvas, padding=8)
+        self.inner = ttk.Frame(canvas, padding=(12, 4, 16, 12), style="Page.TFrame")
         self.inner.bind("<Configure>", lambda e: (canvas.configure(scrollregion=canvas.bbox("all")), self._fit_notes()))
         self.win = canvas.create_window((0, 0), window=self.inner, anchor="nw")
         # 內容區寬度跟著視窗，長文字才會在視窗內換行而不是被截掉；版面變動後重算每個說明文字的換行寬
@@ -191,12 +264,12 @@ class App:
             w = e.widget
             while w is not None:
                 if w is self.canvas or w is self.inner:
-                    self.canvas.yview_scroll(-int(e.delta / 120), "units")
+                    self._wheel(e.delta)
                     return
                 w = getattr(w, "master", None)
         r.bind_all("<MouseWheel>", wheel)
 
-        bottom = ttk.Frame(r, padding=8)
+        bottom = ttk.Frame(r, padding=(12, 8, 12, 10), style="Page.TFrame")
         bottom.pack(fill="x")
         # 「將變更」區：淡黃底＋邊框和上面的設定區分開；標題一行，每項變更各一行（使用者回饋：擠在一行太亂）
         dbox = tk.Frame(bottom, bg="#fff6d6", highlightbackground="#e0b400", highlightthickness=2, padx=8, pady=6)
@@ -206,9 +279,9 @@ class App:
         self.diff_text = tk.Text(dbox, height=1, wrap="word", bg="#fff6d6", fg="#333", relief="flat", font=(base_font_name(), 11), state="disabled", cursor="arrow")
         self.diff_text.pack(fill="x")
         self.diff_text.bind("<MouseWheel>", lambda e: (self.diff_text.yview_scroll(-int(e.delta / 120), "units"), "break")[1])
-        btns = ttk.Frame(bottom)
+        btns = ttk.Frame(bottom, style="Page.TFrame")
         btns.pack(fill="x", pady=4)
-        self.apply_btn = ttk.Button(btns, text="套用", command=self.do_apply)
+        self.apply_btn = ttk.Button(btns, text="套用", command=self.do_apply, style="Accent.TButton")
         self.apply_btn.pack(side="left")
         ttk.Button(btns, text="取消（恢復成目前狀態）", command=self.refresh).pack(side="left", padx=4)
         ttk.Button(btns, text="全部啟用", command=lambda: self.set_preset(True)).pack(side="left", padx=4)
@@ -217,15 +290,29 @@ class App:
         ttk.Button(btns, text="匯入設定", command=self.do_import).pack(side="left", padx=4)
         ttk.Button(btns, text="備份／還原", command=self.do_backups).pack(side="left", padx=4)
         ttk.Button(btns, text="解除安裝", command=self.do_uninstall).pack(side="right")
-        self.log = tk.Text(bottom, height=7, wrap="word", state="disabled", font=("Consolas", 10))
+        self.log = tk.Text(bottom, height=7, wrap="word", state="disabled", font=("Consolas", 10), bg="#ffffff", fg=FG, relief="solid", bd=1,
+                           highlightthickness=0, padx=8, pady=6, spacing1=2)
         self.log.pack(fill="x")
         self.log.bind("<MouseWheel>", lambda e: (self.log.yview_scroll(-int(e.delta / 120), "units"), "break")[1])
 
+    def _wheel(self, delta: int):
+        """0.49.0 使用者：「視窗上下滾動的時候會有點延遲，看起來怪怪的」。原本每格滾輪跳 1/10 視窗高、觸控板的小幅度被取整成 0，
+        事件又逐一重畫。改成累積滾動量、每個空檔只捲一次（以像素為單位，每格 60 像素）。"""
+        self._wheel_acc = getattr(self, "_wheel_acc", 0) + delta
+        if not getattr(self, "_wheel_job", None):
+            self._wheel_job = self.root.after(8, self._wheel_flush)
+
+    def _wheel_flush(self):
+        self._wheel_job = None
+        px = int(-self._wheel_acc / 120 * 60)
+        self._wheel_acc = 0
+        if px:
+            self.canvas.yview_scroll(px, "units")
+
     def _section(self, title: str) -> ttk.LabelFrame:
-        """每一區：上方一條分隔線、粗體大標、區內留白加大，讓各區看起來不是擠成一坨（使用者回饋）。"""
-        ttk.Separator(self.inner, orient="horizontal").pack(fill="x", pady=(14, 0))
-        f = ttk.LabelFrame(self.inner, text=f"  {title}  ", padding=(14, 10, 14, 12))
-        f.pack(fill="x", pady=(6, 4))
+        """每一區：白色區塊＋細框線、粗體大標、區內留白加大（0.49.0 改版：原本灰底＋分隔線，使用者覺得陽春）。"""
+        f = ttk.LabelFrame(self.inner, text=f" {title} ", padding=(18, 12, 18, 14))
+        f.pack(fill="x", pady=(10, 6), padx=4)
         return f
 
     def _flow(self, parent, pady):
@@ -263,7 +350,7 @@ class App:
 
     def _no_wheel_change(self, w):
         """下拉選單與數字框：滾輪只捲頁面，不改值（使用者回饋：滾輪會不小心改設定）。"""
-        w.bind("<MouseWheel>", lambda e: (self.canvas.yview_scroll(-int(e.delta / 120), "units"), "break")[1])
+        w.bind("<MouseWheel>", lambda e: (self._wheel(e.delta), "break")[1])
         return w
 
     def _note(self, parent, text, wrap=420, **grid):
@@ -538,7 +625,7 @@ class App:
             ttk.Button(kf, text="註冊網頁", width=8, command=lambda u=k["url"]: webbrowser.open(u)).grid(row=i, column=6, padx=4, sticky="n")
             self._note(kf, k["note"], wrap=900, row=i + 1, column=0, columnspan=8, sticky="w", padx=(24, 0), pady=(0, 6))
         kf.columnconfigure(7, weight=1)
-        ttk.Label(kf, text="多把金鑰：免金鑰版先用，再依序用第 1、2…把，同一家全部不能用才換別家；Gemini 是「最高等模型 × 每把金鑰」都用完才降一級（額度以 Google 專案計算，同一專案的多把金鑰共用額度，要不同專案才有用）；MCP 只帶第一把，其餘由 websearch.py 輪替；「只能用金鑰」＝此服務沒有免金鑰版；「免費優先」＝免金鑰版與金鑰版並存、撞限流才用金鑰（沒填金鑰時不可選）；「只用免金鑰」＝金鑰留著不註冊；每多註冊一個金鑰版，每次工具呼叫約多讀 1,900 token 的伺服器說明（五個約 9,400，2026-11-01 實測）；「註冊網頁」開官方申請頁，金鑰免費；「測試」對 parallel／exa／tavily 會真的用掉 1 次搜尋額度", foreground="#555").grid(row=2 * len(s["keys"]) + 1, column=0, columnspan=8, sticky="w", pady=(6, 0))
+        self._note(kf, "多把金鑰：免金鑰版先用，再依序用第 1、2…把，同一家全部不能用才換別家；Gemini 是「最高等模型 × 每把金鑰」都用完才降一級（額度以 Google 專案計算，同一專案的多把金鑰共用額度，要不同專案才有用）；MCP 只帶第一把，其餘由 websearch.py 輪替；「只能用金鑰」＝此服務沒有免金鑰版；「免費優先」＝免金鑰版與金鑰版並存、撞限流才用金鑰（沒填金鑰時不可選）；「只用免金鑰」＝金鑰留著不註冊；每多註冊一個金鑰版，每次工具呼叫約多讀 1,900 token 的伺服器說明（五個約 9,400，2026-11-01 實測）；「註冊網頁」開官方申請頁，金鑰免費；「測試」對 parallel／exa／tavily 會真的用掉 1 次搜尋額度", wrap=1200, row=2 * len(s["keys"]) + 1, column=0, columnspan=8, sticky="w", pady=(6, 0))
 
         # Chrome
         c0 = s["chrome"]

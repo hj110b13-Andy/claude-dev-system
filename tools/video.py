@@ -753,6 +753,12 @@ def yt_api(path: str, params: dict) -> dict:
         if cd.until(key):
             last = f"{lab} {cd.why(key)}"
             continue
+        if keypool.test_mode():  # 測試模式：每把金鑰最多用額度的 20%
+            tb = keypool.TestBudget("youtube")
+            if not tb.allow(key):
+                last = f"{lab} 測試額度（20%）已用完"
+                continue
+            tb.spend(key)
         url = "https://www.googleapis.com/youtube/v3/" + path + "?" + urllib.parse.urlencode({**params, "key": key})
         try:
             with urllib.request.urlopen(url, timeout=30) as r:

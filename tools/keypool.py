@@ -149,6 +149,15 @@ class Cooldown:
         except OSError:
             pass  # 寫不進去只是下次多試一次，不擋主流程
 
+    def keys_status(self) -> dict[str, tuple[float, str]]:
+        """{「指紋|模型」: (到期, 原因)}：這個服務目前還在冷卻的紀錄（給 status 指令用）。"""
+        t = self.now()
+        out = {}
+        for k, v in self._load().items():
+            if k.startswith(self.service + "|") and float((v or {}).get("until") or 0) > t:
+                out[k.split("|", 1)[1]] = (float(v["until"]), str(v.get("why") or ""))
+        return out
+
     def clear(self) -> int:
         """清掉這個服務的全部冷卻紀錄（使用者確定額度已恢復時用）。回清掉幾筆。"""
         self.data = self._load()
@@ -161,3 +170,128 @@ class Cooldown:
         except OSError:
             pass
         return n
+
+
+# ---------- 測試額度上限（0.49.0）----------
+# 使用者 2026-12-08：「新增一個規則是若要測試的話，最多只能用總用量的20%，避免影響到真正要使用的時候」（確認：指外部金鑰額度，
+# 各服務、各金鑰分開算）。測試時設環境變數 CDS_KEY_TEST=1，本模組依下表記次數，超過額度的 20% 就不給用那一把。
+TEST_ENV = "CDS_KEY_TEST"
+TEST_SHARE = 0.20
+# 服務 → [(模型前綴或 "*", 次數, 週期 day／month／hour)]。數字的來源寫在旁邊；不知道的不列（不在表上＝每個週期只給測 1 次）。
+QUOTAS: dict[str, list[tuple[str, int, str]]] = {
+    # Gemini 免費層每日請求數：使用者帳號 AI Studio Rate limit 頁（2026-12-04 記於 skills/cds-doc-translate；2026-11-01 記於 rules/web-sources.md）
+    "gemini": [("gemini-4-hydrogen", 20, "day"), ("gemini-3.8-flash", 20, "day"), ("gemini-3.6-flash", 20, "day"),
+               ("gemini-3-flash", 20, "day"), ("gemini-3.5-flash-lite", 500, "day"), ("gemini-3.1-flash-lite", 500, "day")],
+    # 以下為 config/web-sources.json localKeys 與 rules/web-sources.md 記載的免費額度
+    "tavily": [("*", 1000, "month")], "firecrawl": [("*", 1000, "month")], "context7": [("*", 1000, "month")],
+    "exa": [("*", 2500, "month")],          # 每月 $10 ≈ 2,500 次 Lite 搜尋
+    "youtube": [("*", 100, "day")],         # 每天 10,000 單位，一次 search 100 單位 → 以 100 次計（最保守）
+    "cwa": [("*", 20000, "day")], "moenv": [("*", 5000, "day")], "openaq": [("*", 2000, "hour")],
+    "tdx_id": [("*", 4500, "month")],
+}
+
+
+def test_mode() -> bool:
+    return os.environ.get(TEST_ENV, "").strip() not in ("", "0", "false", "no")
+
+
+def _period_id(period: str, now: float) -> str:
+    if period == "day":  # Google 系的每日額度以太平洋時間換日
+        utc = _dt.datetime.fromtimestamp(now, _dt.timezone.utc)
+        return (utc + pacific_offset(utc)).strftime("d%Y-%m-%d")
+    t = _dt.datetime.fromtimestamp(now, _dt.timezone.utc)
+    return t.strftime("m%Y-%m") if period == "month" else t.strftime("h%Y-%m-%d-%H")
+
+
+class TestBudget:
+    """測試用量記帳：每個「服務|金鑰指紋|模型|週期」最多用額度的 20%（向下取整，至少 1 次）。存 <CLAUDE_HOME>/state/keypool-test.json。
+    learned：實際撞到上限時從回應讀到的真實額度（例如 Gemini 429 的 quotaValue），優先於 QUOTAS。"""
+
+    def __init__(self, service: str, home: Path | None = None, now=time.time):
+        self.service = service
+        self.path = (home or claude_home()) / "state" / "keypool-test.json"
+        self.now = now
+
+    def _load(self) -> dict:
+        try:
+            d = json.loads(self.path.read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self, d: dict) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+
+    def quota(self, model: str = "*") -> tuple[int, str] | None:
+        learned = (self._load().get("learned") or {}).get(f"{self.service}|{model}")
+        if learned:
+            return int(learned[0]), str(learned[1])
+        for prefix, n, period in sorted(QUOTAS.get(self.service, []), key=lambda r: -len(r[0])):
+            if prefix == "*" or model.startswith(prefix):
+                return n, period
+        return None
+
+    def learn(self, model: str, limit: int, period: str = "day") -> None:
+        d = self._load()
+        d.setdefault("learned", {})[f"{self.service}|{model}"] = [int(limit), period]
+        self._save(d)
+
+    def cap(self, model: str = "*") -> tuple[int, str]:
+        q = self.quota(model)
+        if not q:
+            return 1, "day"  # 不知道額度：每天只給測 1 次
+        return max(1, int(q[0] * TEST_SHARE)), q[1]
+
+    def _id(self, key: str, model: str) -> str:
+        return f"{self.service}|{fingerprint(key)}|{model}|{_period_id(self.cap(model)[1], self.now())}"
+
+    def used(self, key: str, model: str = "*") -> int:
+        return int((self._load().get("used") or {}).get(self._id(key, model), 0))
+
+    def allow(self, key: str, model: str = "*") -> bool:
+        return self.used(key, model) < self.cap(model)[0]
+
+    def spend(self, key: str, model: str = "*") -> None:
+        d = self._load()
+        used = d.setdefault("used", {})
+        cur = {_period_id(p, self.now()) for p in ("day", "month", "hour")}
+        d["used"] = used = {k: v for k, v in used.items() if k.rsplit("|", 1)[-1] in cur}  # 只留本期的
+        i = self._id(key, model)
+        used[i] = int(used.get(i, 0)) + 1
+        self._save(d)
+
+
+# ---------- 指令 ----------
+
+def main(argv=None) -> int:
+    """py -3 keypool.py status：每個服務有幾把金鑰、哪把在冷卻、測試額度用了多少（不印金鑰值）。"""
+    import sys
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        pass
+    keys = load_local().get("keys") or {}
+    print(f"金鑰（{local_path()}；測試模式 {TEST_ENV}={'1，測試最多用各額度的 20%' if test_mode() else '未設'}）")
+    for name in sorted(keys):
+        ks = key_list(keys[name])
+        if not ks:
+            continue
+        cd, tb = Cooldown(name), TestBudget(name)
+        cold = cd.keys_status()
+        cap, period = tb.cap()
+        print(f"- {name}：{len(ks)} 把；測試上限每把每{ {'day': '天', 'month': '月', 'hour': '小時'}[period] } {cap} 次")
+        for k in ks:
+            fp = fingerprint(k)
+            rows = [f"{m} 冷卻到 {time.strftime('%m-%d %H:%M', time.localtime(u))}（{w}）" for (km, (u, w)) in cold.items()
+                    for fpm, m in [km.split("|", 1)] if fpm == fp]
+            print(f"    {key_label(ks, k)}：" + ("；".join(rows) if rows else "可用") + f"；本期測試已用 {tb.used(k)} 次")
+    print("Gemini 各模型的順序與冷卻：py -3 gemini_pool.py status")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

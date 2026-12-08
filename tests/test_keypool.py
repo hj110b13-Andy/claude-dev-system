@@ -387,6 +387,77 @@ class Rotation(unittest.TestCase):
         self.assertEqual(bodies[0]["generationConfig"]["maxOutputTokens"], 65536)
 
 
+class TestBudget20(unittest.TestCase):
+    """0.49.0 使用者：「若要測試的話，最多只能用總用量的20%，避免影響到真正要使用的時候」（確認：外部金鑰額度，各服務各金鑰分開算）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        import os
+        os.environ[keypool.TEST_ENV] = "1"
+
+    def tearDown(self):
+        import os
+        os.environ.pop(keypool.TEST_ENV, None)
+        self.tmp.cleanup()
+
+    def test_cap_is_20_percent_per_key_and_model(self):
+        tb = keypool.TestBudget("gemini", self.home, now=lambda: NOW)
+        self.assertEqual(tb.cap("gemini-4-hydrogen"), (4, "day"), "每天 20 次 → 測試 4 次")
+        self.assertEqual(tb.cap("gemini-3.5-flash-lite")[0], 100)
+        self.assertEqual(tb.cap("gemini-9-unknown"), (1, "day"), "不知道額度：每天 1 次")
+        for _ in range(4):
+            self.assertTrue(tb.allow("K1", "gemini-4-hydrogen"))
+            tb.spend("K1", "gemini-4-hydrogen")
+        self.assertFalse(tb.allow("K1", "gemini-4-hydrogen"))
+        self.assertTrue(tb.allow("K2", "gemini-4-hydrogen"), "每把金鑰分開算")
+        self.assertTrue(tb.allow("K1", "gemini-3.8-flash"), "每個模型分開算")
+        later = keypool.TestBudget("gemini", self.home, now=lambda: NOW + 86400)
+        self.assertTrue(later.allow("K1", "gemini-4-hydrogen"), "換日（太平洋時間）重算")
+
+    def test_learn_real_quota(self):
+        tb = keypool.TestBudget("gemini", self.home, now=lambda: NOW)
+        tb.learn("gemini-4-hydrogen", 50)
+        self.assertEqual(tb.cap("gemini-4-hydrogen"), (10, "day"))
+
+    def test_pool_skips_key_over_test_budget(self):
+        r = Rotation()
+        r.setUp()
+        r.home = self.home
+        try:
+            p = r.pool(["K1", "K2"], lambda m, k: None)
+            p.budget = keypool.TestBudget("gemini", self.home, now=lambda: NOW)
+            for _ in range(4):
+                p.budget.spend("K1", "gemini-4-hydrogen")
+            _, model, lab = p.generate(gp.text_body("hi"))
+            self.assertEqual((model, lab), ("gemini-4-hydrogen", "金鑰#2"), "K1 的 Hydrogen 測試額度用完，換 K2")
+        finally:
+            r.tearDown()
+
+    def test_websearch_test_mode(self):
+        reg = {n: {"n": n} for n in ("exa", "exa-key", "exa-key2")}
+        tried = []
+
+        def fake(spec, tool, args):
+            tried.append(spec["n"])
+            if spec["n"] == "exa":
+                raise websearch.LimitError("429")
+            return "ok"
+        import os
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.home)
+        orig = websearch.call_tool
+        websearch.call_tool = fake
+        try:
+            tb = keypool.TestBudget("exa")
+            for _ in range(tb.cap()[0]):
+                tb.spend("exa-key")
+            name, _ = websearch.run_chain(reg, ["exa"], lambda s: ("t", {}), log=lambda s: None)
+        finally:
+            websearch.call_tool = orig
+            del os.environ["CLAUDE_CONFIG_DIR"]
+        self.assertEqual((name, tried), ("exa-key2", ["exa", "exa-key2"]), "第 1 把測試額度用完：不呼叫它，直接用第 2 把")
+
+
 class WebsearchMultiKey(unittest.TestCase):
     SRC = {"mcpServers": {"exa": {"url": "https://e", "default": True, "keyHeader": "x-api-key"},
                           "deepwiki": {"url": "https://d", "default": True}}}

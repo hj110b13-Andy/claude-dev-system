@@ -327,6 +327,7 @@ class Pool:
         self.sleep = sleep
         self.now = now
         self.busy: dict[str, float] = {}  # 模型 → 這個程序內暫時跳過到幾點（503 過載不分金鑰）
+        self.budget = keypool.TestBudget("gemini", home, now)  # CDS_KEY_TEST=1 時：每把金鑰每個模型最多用額度的 20%
 
     def plan(self, profile: str = "best", need_tokens: int = 0, models: list[str] | None = None) -> list[tuple[str, list[str]]]:
         """[(模型, [可用這個模型的金鑰…])]，依等級高→低。models：使用者指定的順序（只換金鑰、不自動排序）。"""
@@ -373,6 +374,10 @@ class Pool:
                 for k in keys:
                     if self.cd.until(k, model):
                         continue
+                    if keypool.test_mode() and not self.budget.allow(k, model):
+                        continue  # 測試已用到這把金鑰這個模型額度的 20%：留給正式使用
+                    if keypool.test_mode():
+                        self.budget.spend(k, model)
                     r = self._try(model, k, build, timeout)
                     if r is not None:
                         return r
@@ -387,6 +392,8 @@ class Pool:
                 self.sleep(w)
                 continue
             break
+        if keypool.test_mode():
+            raise Exhausted("測試模式（CDS_KEY_TEST=1）：每把金鑰各模型的測試額度（20%）已用完或都在冷卻；正式使用不受影響")
         raise Exhausted("所有金鑰的候選模型都在冷卻（多半是當日額度用完；`gemini_pool.py status` 看細節）")
 
     def _try(self, model: str, key: str, build, timeout: int):
@@ -405,6 +412,9 @@ class Pool:
             except urllib.error.HTTPError as e:
                 msg = e.read().decode("utf-8", "replace")
                 scope, until, why = classify(e.code, msg, self.now())
+                qv = re.search(r"\"quotaValue\":\s*\"(\d+)\"", msg)
+                if e.code == 429 and qv and int(qv.group(1)) > 0 and "當日" in why:
+                    self.budget.learn(model, int(qv.group(1)), "day")  # 記下真實的每日上限，測試額度（20%）以它為準
                 if scope == "retry" and attempt == 0:
                     self.log(f"〔Gemini {model} {lab}：{why}，20 秒後重試〕")
                     self.sleep(20)

@@ -19,6 +19,7 @@
 - **重型工作記憶體閘門**：回測、全套測試、build、影片轉逐字稿用 `py -3 ~/.claude/claude-dev-system/tools/resgate.py run --desc "<工作>" -- <指令>`；記憶體不足 10 分鐘就不跑並回報；agent／背景任務完成時先跑 `resgate.py next`。
 - **改規則前先查證**：宣告做不到或放寬規則前先實測；改全域系統改 claude-dev-system repo 再 `update`，不直接改 `~/.claude/claude-dev-system/` 安裝副本。
 - **上網查資料**：回答會寫到年份、數字、人名、事件、法條、版本號或相容性／參數事實就必查（有把握也查），先確認問題的前提。一般搜尋 `py -3 ~/.claude/claude-dev-system/tools/websearch.py search "…"`（整頁 `fetch <網址>`；同一索引 2 次沒有就 `--via exa`／`--via tavily`；被截斷先 `--grep` 才可寫查不到）；即時數值 API、台灣在地事實、升級鏈細則才 Grep `web-quick.md` 對應段。**格式**：數字旁附「（[來源](網址)）」，推論標「（推測）」，沒來源標〔未附來源〕；**回答只送一次**：會寫到年份／數字／建議時，把含年份／數字／來源連結／建議的句子（不用整份）先用一次 Bash 交給 `py -3 ~/.claude/claude-dev-system/tools/answer-check.py --excerpt --prompt "<問題>" <<'EOF' … EOF`，通過才送出、這些句子照原文寫，送出後不補段；數字不是事實宣稱就末尾加〔不含待查證事實〕。
+- **金鑰（本機與各專案通用）**：用到 `local.json` 的金鑰（含專案程式自己呼叫這些服務）一律「免金鑰先 → 同服務第 1、2…把依序輪替 → 全部不能用才換替代服務」，Gemini 是「免費能用的最高等模型 × 每把金鑰」都用完才降一級；Python 直接 import `~/.claude/claude-dev-system/tools/keypool.py`／`gemini_pool.py`，其他語言照同規則實作；**測試**先設 `CDS_KEY_TEST=1`，每個服務每把金鑰最多用額度的 20%（細則 `web-sources.md` 2d）。
 - **影片**：一律用 `py -3 ~/.claude/claude-dev-system/tools/video.py`（Windows 用 Bash 工具），第一次前先 Read `web-quick.md` 影片段；不可用標題或摘要猜內容，回答附 `[mm:ss]` 與原句。
 - **背景任務巡檢**：派出 Agent、背景 Bash、Monitor、Workflow 後照【背景任務巡檢（hook）】建排程，全部結束或使用者中止就 `CronDelete`。
 - **教使用者操作任何網站或軟體前**：先用 Claude in Chrome 開頁截圖（桌面軟體用 `screen.py shot` 自己截，系統管理員視窗或非 Windows 才請使用者截圖），按鈕與欄位名稱要是截圖上的字；沒看到就標〔未核對畫面〕；登入、金鑰由使用者自己按。
