@@ -727,3 +727,37 @@ class KeyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class WhatsNew(unittest.TestCase):
+    """0.51.0：設定視窗「功能總覽」按鈕——讀 docs/whats-new.md 的「版本／類型／內容」表格。
+    使用者：「可以把每一版改了甚麼都加在視窗上，用成點開一個按鈕後顯示出來嗎?」「更正，不用每一版，用長像你剛剛那樣整理的那種內容就好」「一樣版本、類型、內容就好」。"""
+
+    def test_parse_table_only(self):
+        text = ("# 功能總覽（v0.2.0）\n\n說明 | 不是表格\n\n"
+                "| 版本 | 類型 | 內容 |\n|---|---|---|\n| 0.2.0 | 工具 | 新工具 x.py |\n| 0.1.0～0.1.9 | 基礎 | 甲、乙 |\n\n"
+                "| 版本 | 類型 | 內容 |\n|---|---|---|\n| 9.9.9 | 別張表 | 不讀 |\n")
+        title, rows = gm.parse_whats_new(text)
+        self.assertEqual(title, "功能總覽（v0.2.0）")
+        self.assertEqual(rows[0], ("0.2.0", "工具", "新工具 x.py"))
+        self.assertEqual([r[0] for r in rows], ["0.2.0", "0.1.0～0.1.9"])  # 只讀第一張表
+
+    def test_missing_file(self):
+        self.assertEqual(gm.read_whats_new(REPO / "no-such-dir"), ("", []))
+
+    def test_real_file_matches_version(self):
+        """發新版一定要同步更新功能總覽：標題版本與第一列都要等於 config/VERSION。"""
+        ver = (REPO / "config" / "VERSION").read_text(encoding="utf-8").strip()
+        title, rows = gm.read_whats_new(REPO)
+        self.assertIn(f"v{ver}", title, "docs/whats-new.md 標題的版本沒更新")
+        self.assertTrue(rows and rows[0][0].split("～")[-1] == ver, "docs/whats-new.md 第一列沒加這一版")
+        self.assertTrue(all(v and k and c for v, k, c in rows))
+
+    def test_shipped_with_exe_and_update(self):
+        """功能總覽要跟著 exe 快照與「檢查更新」下載的 app/ 一起走（兩邊都帶整個 docs/）。"""
+        from cds import appdir
+        sys.path.insert(0, str(REPO / "installer"))
+        import build_exe
+        self.assertIn("docs", appdir.KEEP_DIRS)
+        self.assertIn("docs", build_exe.DIRS)

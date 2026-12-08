@@ -890,6 +890,39 @@ class Change:
     text: str
 
 
+WHATS_NEW = Path("docs") / "whats-new.md"
+
+
+def parse_whats_new(text: str) -> tuple[str, list[tuple[str, str, str]]]:
+    """docs/whats-new.md → (標題, [(版本, 類型, 內容)])。只讀第一張「| 版本 | 類型 | 內容 |」表格；分隔列與表頭不算。"""
+    title, rows, in_table = "", [], False
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("# ") and not title:
+            title = s[2:].strip()
+        if not s.startswith("|"):
+            if in_table:
+                break
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if not in_table:
+            in_table = cells[:3] == ["版本", "類型", "內容"]
+            continue
+        if set("".join(cells)) <= set("-: "):
+            continue
+        if len(cells) >= 3:
+            rows.append((cells[0], cells[1], " | ".join(cells[2:])))
+    return title, rows
+
+
+def read_whats_new(repo: Path = REPO) -> tuple[str, list[tuple[str, str, str]]]:
+    """讀來源（原始碼、exe 內建或「檢查更新」下載的 app/）的功能總覽；沒有檔就回 ("", [])。"""
+    try:
+        return parse_whats_new((Path(repo) / WHATS_NEW).read_text(encoding="utf-8"))
+    except OSError:
+        return "", []
+
+
 def source_older(state: dict) -> bool:
     """來源 repo（原始碼、exe 內建或 app/）的版本比已安裝的舊（例如用舊 exe 開已從原始碼更新過的機器）。"""
     if not state.get("installed"):

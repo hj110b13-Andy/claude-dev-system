@@ -244,6 +244,7 @@ class App:
         ttk.Button(top, text="檢查（verify）", command=self.do_verify).pack(side="right", padx=4)
         ttk.Button(top, text="自我測試（快測 3 題／全部 11 題）", command=self.do_selftest).pack(side="right", padx=4)
         ttk.Button(top, text="檢查更新", command=self.do_check_update).pack(side="right", padx=4)
+        ttk.Button(top, text="功能總覽", command=self.do_whats_new).pack(side="right", padx=4)
 
         body = ttk.Frame(r, style="Page.TFrame")
         body.pack(fill="both", expand=True)
@@ -1284,6 +1285,67 @@ class App:
                     nv.set(nl[j] if j < len(nl) else "")
         self._log(f"已匯入 {p}" + (f"（含 {n_keys} 把金鑰，按套用才寫入）" if n_keys else "（不含金鑰）"))
         self.update_diff()
+
+    def do_whats_new(self):
+        """功能總覽視窗：讀來源的 docs/whats-new.md，顯示「版本／類型／內容」三欄表（新到舊）。內容欄依視窗寬度自動換行。"""
+        if getattr(self, "_wn_win", None) is not None and self._wn_win.winfo_exists():
+            self._wn_win.deiconify(); self._wn_win.lift(); self._wn_win.focus_force()
+            return
+        title, rows = gm.read_whats_new(self.repo)
+        if not rows:
+            messagebox.showinfo("功能總覽", f"找不到 {Path(self.repo) / gm.WHATS_NEW}")
+            return
+        w = tk.Toplevel(self.root)
+        self._wn_win = w
+        w.title("功能總覽")
+        w.configure(bg=BG)
+        w.geometry("1100x700")
+        head = ttk.Frame(w, padding=(14, 12, 14, 6), style="Page.TFrame")
+        head.pack(fill="x")
+        ttk.Label(head, text=title or "功能總覽", font=(base_font_name(), 13, "bold"), foreground="#1e3a8a", style="Page.TLabel").pack(side="left")
+        installed = self.state.get("version") if self.state.get("installed") else None
+        ttk.Label(head, text=f"　已安裝：{('v' + installed) if installed else '尚未安裝'}　（每一版完整細節在 CHANGELOG.md）",
+                  foreground=MUTED, style="Page.TLabel").pack(side="left")
+
+        body = ttk.Frame(w, style="Page.TFrame")
+        body.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+        cv = tk.Canvas(body, highlightthickness=1, highlightbackground=BORDER, bg=CARD, yscrollincrement=1)
+        sb = ttk.Scrollbar(body, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=sb.set)
+        cv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        grid = tk.Frame(cv, bg=CARD)
+        win = cv.create_window((0, 0), window=grid, anchor="nw")
+        font, bold = (base_font_name(), 10), (base_font_name(), 10, "bold")
+        widths = (150, 120)  # 版本、類型兩欄固定寬，其餘給內容
+        content: list = []
+        for c, name in enumerate(("版本", "類型", "內容")):
+            tk.Label(grid, text=name, font=bold, bg="#e8eef8", fg="#1e3a8a", anchor="w", padx=10, pady=7).grid(row=0, column=c, sticky="nsew")
+        for r, (ver, kind, text) in enumerate(rows, start=1):
+            bg = CARD if r % 2 else "#f6f8fb"
+            tk.Label(grid, text=ver, font=bold, bg=bg, fg=FG, anchor="nw", justify="left", padx=10, pady=7).grid(row=r, column=0, sticky="nsew")
+            tk.Label(grid, text=kind, font=font, bg=bg, fg=ACCENT_DARK, anchor="nw", justify="left", padx=10, pady=7).grid(row=r, column=1, sticky="nsew")
+            # Tk 只在空白處斷行：中文夾英文的空白會讓後面整串中文被擠到下一行，改不斷行空白讓它照字元換行
+            lab = tk.Label(grid, text=text.replace(" ", " "), font=font, bg=bg, fg=FG, anchor="nw", justify="left", padx=10, pady=7)
+            lab.grid(row=r, column=2, sticky="nsew")
+            content.append(lab)
+        grid.grid_columnconfigure(0, minsize=widths[0])
+        grid.grid_columnconfigure(1, minsize=widths[1])
+        grid.grid_columnconfigure(2, weight=1)
+
+        def resize(e):
+            cv.itemconfigure(win, width=e.width)
+            wrap = max(200, e.width - sum(widths) - 40)
+            for lab in content:
+                lab.configure(wraplength=wrap)
+        cv.bind("<Configure>", resize)
+        grid.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
+
+        def wheel(e):
+            px = round(e.delta / 2)  # 每格（120）60 像素，與主視窗相同；觸控板的小幅度照比例、至少 1 像素
+            cv.yview_scroll(-(px or (1 if e.delta > 0 else -1)), "units")
+            return "break"
+        w.bind("<MouseWheel>", wheel)  # 主視窗的滾輪綁在 root 上，這裡在次視窗自己處理，不會捲到後面的設定頁
 
     def do_backups(self):
         items = gm.list_backups(self.lay)
