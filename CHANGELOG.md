@@ -2,6 +2,18 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.48.0（2026-12-08）
+
+使用者：「我想要把視窗設定的各金鑰可以填不只一個，可以自行決定各個金鑰要不要新增或刪減，然後當有免金鑰可用還是優先使用，再換金鑰版，金鑰版也不能用再看看有沒有其他相同的但不同金鑰可用，直到都沒有才用其他替代金鑰」「我想要gemini都優先使用適合使用且免費版能用的最高等模型，若額度用完不能用就直接換試下一把金鑰，直到每把金鑰的最高等模型都用完再用下一等模型，以此類推」「各家模型可能隨時都會更新，所以要用成會去看當下的實際狀況，不然可能會遇到有新模型可用但沒用到，或是舊模型已經不能用但還一直呼叫的情況」。
+
+- 金鑰可存多把：`local.json` 的 `keys[名稱]` 可以是清單（一把仍存字串，與舊版相容）。設定視窗每把一列（顯示／測試／刪除），有「＋ 再加一把」；終端機 `web --key 名稱=A --key 名稱=B`（同名多次＝多把）、`--add-key`、`--del-key 名稱=序號`。匯出／匯入設定檔支援清單。
+- websearch：同一家依序試免金鑰 → `-key` → `-key2`…，全部不能用才換下一家；金鑰版出錯（例如失效 401）也接著試同家下一把。MCP 只帶第一把（每多一個伺服器每次請求多讀一份說明），其餘只寫進 `websearch-servers.json`。
+- 新增 `tools/gemini_pool.py`（doctrans、video ask 共用）：順序為「模型高→低 × 金鑰 1→N」。模型不寫死：每把金鑰 `GET /v1beta/models`（快取 6 小時）看能用哪些與上下文上限；官方價格頁（快取 7 天，看到新模型提早重抓）判斷免費層能不能用與等級（付費輸出單價越高越高等）；停用頁停用日已過的不用。價格頁沒列的比照同家族、新一代排最前先試。429 當日額度 → 這把金鑰的這個模型冷卻到太平洋時間午夜（存 `state/keypool.json`，只存金鑰指紋）；每分鐘上限 → 等 retryDelay；limit 0 → 7 天；金鑰無效 → 整把 1 天；503 → 重試一次後換模型。`gemini_pool.py status／refresh／reset`。
+- doctrans：拿掉寫死的 `DEFAULT_MODELS`，改「用途 → 排序方式」（整理／表格／審稿 best、圖中標籤 bulk＝Flash-Lite 先）；`doctrans.json` 的 `models` 仍可手動指定。video：`geminiModel` 預設 `auto`、本機檔案換金鑰時重傳；`youtube` 金鑰配額用完換下一把。
+- 查到的限制（寫進說明與視窗）：官方「Rate limits are applied per project, not per API key」（aistudio.google.com/docs/rate-limits，2026-12-08 查）——同一專案的多把金鑰共用額度，要不同專案才有用。
+- 實測（2026-12-08，本機 1 把金鑰）：排序為 gemini-4-hydrogen → 3.8 Flash → 3.7 Flash（價格頁未列，比照）→ 3.6 Flash → 3.5 Flash（比照）→ 3 Flash Preview → 3.5 Flash-Lite → 3.1 Flash-Lite → 2.5 Flash-Lite → Gemma 4 31B → 26B；排除免費層不能用的 4 Carbon／Neon／Argon、3.1 Pro，與已停用改轉送的 2.5 Flash。gemini_pool、doctrans `ask`、`video.py ask` 各實際呼叫一次成功；設定視窗實際加一把、輸入、刪除，狀態與「將變更」正確。
+- 測試：新增 `tests/test_keypool.py` 33 項（兩邊 key_list 一致、太平洋時間午夜含夏令切換、價格頁／停用頁解析、排序、429 分類、輪替順序與冷卻、websearch 多把）、`test_gui_model` 2 項。
+
 ## 0.47.1（2026-12-08）
 
 使用者：「內建搜尋工具的額度都用完了，真的都用完了嗎?免金鑰跟金鑰都是?」——實測沒用完：查「Gemini API rate limits」時 exa、tavily 免金鑰與金鑰版都正常回傳結果，但結果內文滿是「rate limit」，被 `LIMIT_TEXT` 當成限流，6 個來源全部誤判、整串失敗。

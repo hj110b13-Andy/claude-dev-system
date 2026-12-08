@@ -13,6 +13,7 @@ description: 使用者要把英文 PDF（規格書、datasheet、技術手冊）
 - PDFMathTranslate／沉浸式翻譯：排版完全一樣，但逐區塊翻、看不到前後文、不能加說明 → 達不到「整理語意」。
 - Claude 親自翻 90 頁規格書約 30～50 萬 token（推測），會吃光使用者額度；Gemini 免費方案做翻譯，Claude 只負責流程、排版、抽查。
 - 免費額度（2026-12-04 使用者帳號 Rate limit 頁）：gemini-4-hydrogen 每天 20 次（品質最好，深度整理優先）；3.8／3.6 Flash 每天 20 次且常 503；3.5／3.1 Flash-Lite 每天 500 次（大量備援）；RPD 太平洋時間午夜重置（台灣約下午 4 點）。免費方案內容會被 Google 用來改善產品，機密文件不要送。
+- 模型與金鑰（0.48.0）：模型不寫死，`tools/gemini_pool.py` 依當下價格頁與每把金鑰的模型列表排序（免費能用的最高等先；圖中標籤先用 Flash-Lite），每個模型先試遍所有 `gemini` 金鑰才降一級；額度以 Google 專案計算，同一專案的多把金鑰共用額度。`py -3 ~/.claude/claude-dev-system/tools/gemini_pool.py status` 看順序與哪把金鑰冷卻到幾點；`doctrans.json` 寫 `models` 可手動指定順序。
 
 ## 流程（在成果資料夾執行）
 

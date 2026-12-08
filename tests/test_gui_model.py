@@ -92,6 +92,28 @@ class ReadAndDiff(Base):
         self.assertEqual(gm.diff(s2, gm.form_from_state(s2)), [], "套用後重讀狀態，表單應無差異")
         self.assertFalse(any("CWA-TEST" in x for x in self.logs), "紀錄不可含金鑰值")
 
+    def test_apply_multi_keys_from_window(self):
+        """0.48.0：視窗按套用把整份清單寫進 local.json；MCP 只帶第一把，websearch 清單帶全部；刪掉一把也生效。"""
+        s = self.state()
+        f = gm.form_from_state(s)
+        f.web_enabled = True
+        f.keys["exa"] = ["EXA-ONE", "EXA-TWO"]
+        self.assertEqual(self.apply(f, s), 0, "\n".join(self.logs))
+        s2 = self.state()
+        self.assertEqual(s2["keys"]["exa"]["values"], ["EXA-ONE", "EXA-TWO"])
+        reg = json.loads(web.registry_path(self.lay).read_text(encoding="utf-8"))["servers"]
+        self.assertEqual(reg["exa-key"]["headers"]["x-api-key"], "EXA-ONE")
+        self.assertEqual(reg["exa-key2"]["headers"]["x-api-key"], "EXA-TWO")
+        self.assertNotIn("exa-key2", self.servers(), "第 2 把不註冊成 MCP")
+        self.assertEqual(gm.diff(s2, gm.form_from_state(s2)), [], "套用後重讀狀態，表單應無差異")
+        self.assertFalse(any("EXA-ONE" in x or "EXA-TWO" in x for x in self.logs), "紀錄不可含金鑰值")
+        f2 = gm.form_from_state(s2)
+        f2.keys["exa"] = ["EXA-TWO"]
+        self.assertEqual(self.apply(f2, s2), 0, "\n".join(self.logs))
+        s3 = self.state()
+        self.assertEqual(s3["keys"]["exa"]["values"], ["EXA-TWO"])
+        self.assertEqual(json.loads(web.local_path(self.lay).read_text(encoding="utf-8"))["keys"]["exa"], "EXA-TWO", "剩一把存回字串")
+
     def test_toggle_server_key_mode_env_and_all_off(self):
         s = self.state()
         f = gm.form_from_state(s)
@@ -329,9 +351,21 @@ class ReadAndDiff(Base):
         self.assertEqual(data2["keys"], {"cwa": "SECRET", "moenv": "M1"})
         self.assertIn("_warning", data2)
         g2 = gm.import_profile(gm.form_from_state(s), data2)
-        self.assertEqual((g2.keys["cwa"], g2.keys["moenv"]), ("SECRET", "M1"))
+        self.assertEqual((g2.keys["cwa"], g2.keys["moenv"]), (["SECRET"], ["M1"]), "匯入後表單一律是清單（0.48.0）")
         with self.assertRaises(ValueError):
             gm.import_profile(f, {"foo": 1})
+
+    def test_multi_keys_export_import_and_diff(self):
+        """0.48.0 使用者：「我想要把視窗設定的各金鑰可以填不只一個，可以自行決定各個金鑰要不要新增或刪減」。"""
+        s = self.state()
+        f = gm.form_from_state(s)
+        f.keys["gemini"] = ["G1", " G2 ", "", "G1"]  # 去空白、去空值、去重複
+        data = gm.export_profile(s, f, include_keys=True, current_keys={"exa": ["E1", "E2"], "cwa": "C1"})
+        self.assertEqual(data["keys"], {"gemini": ["G1", "G2"], "exa": ["E1", "E2"], "cwa": "C1"}, "一把存字串、多把存清單")
+        g = gm.import_profile(gm.form_from_state(s), data)
+        self.assertEqual((g.keys["gemini"], g.keys["exa"], g.keys["cwa"]), (["G1", "G2"], ["E1", "E2"], ["C1"]))
+        ch = [c.text for c in gm.diff(s, f) if c.kind == "keys"]
+        self.assertTrue(any("新增金鑰" in t and "2 把" in t for t in ch), ch)
 
     def test_key_account_notes_roundtrip_and_export(self):
         s = self.state()

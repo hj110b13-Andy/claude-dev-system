@@ -11,7 +11,7 @@ import re
 import time
 from pathlib import Path
 
-from .common import CAP_FIG as CAP, CAP_TAB, CHAPTER, DOT_LEADER, NOISE_DEFAULT, Doc, call_chain, cap_id, load_key
+from .common import CAP_FIG as CAP, CAP_TAB, CHAPTER, DOT_LEADER, NOISE_DEFAULT, Doc, ask, cap_id, make_pool
 
 # 小節標題「3.1.2 Xxx」；1～9 開頭（圖裡的「0.1 µF」不算，2026-12-07 LM317 8-23）。
 # 不可要求後面接英文字：Microchip「3.4.5 802.1P PRIORITY」後面是數字（改嚴後 KSZ 6 張圖找錯小節）
@@ -460,12 +460,12 @@ def translate(d: Doc) -> int:
     tf = d.figs / "trans.json"
     done = json.loads(tf.read_text(encoding="utf-8")) if tf.exists() else {}
     todo = [f for f in figs if f["id"] not in done]
-    key = load_key()
+    pool = make_pool(print)
     for i in range(0, len(todo), 6):
         batch = {f["id"]: {"title": f["title"], "labels": sorted({s["text"] for s in f["spans"]})} for f in todo[i:i + 6]}
         prompt = TPROMPT.replace("{product}", d.cfg.get("product") or d.cfg.get("title", "")).replace("{data}", json.dumps(batch, ensure_ascii=False))
         for _ in range(3):
-            res = call_chain(d.models("figure"), key, prompt, set(), log=print)
+            res = ask(pool, "figure", prompt, d.models("figure"), log=print)
             if not res:
                 break
             try:

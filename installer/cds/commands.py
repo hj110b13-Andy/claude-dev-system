@@ -408,7 +408,8 @@ def apply(lay: Layout, python: str, repo: Path = REPO, force: bool = False, mode
 
 @_locked
 def web_config(lay: Layout, keys=(), enable=(), disable=(), env=(), off: bool = False, show: bool = False,
-               runner=web.default_runner, key_mode=(), usage_guard: str | None = None, transport: str | None = None) -> tuple:
+               runner=web.default_runner, key_mode=(), usage_guard: str | None = None, transport: str | None = None,
+               add_keys=(), del_keys=()) -> tuple:
     """`install.py web`：改本機偏好（local.json）後立即套用；--off 關閉並移除；--show 只顯示。"""
     m = mf.load(lay.manifest)
     if not m:
@@ -425,8 +426,11 @@ def web_config(lay: Layout, keys=(), enable=(), disable=(), env=(), off: bool = 
     if bad:
         return 2, [f"不認識的 MCP 名稱：{', '.join(bad)}；可用：{', '.join(sorted(names))}"]
     try:
-        for kv in keys:
-            web.set_key_arg(local, kv)
+        web.set_key_args(local, keys)  # 同名多次＝多把（0.48.0）
+        for kv in add_keys:
+            web.add_key_arg(local, kv)
+        for kv in del_keys:
+            web.del_key_arg(local, kv)
         for kv in env:
             web.set_env_arg(local, kv)
         for kv in key_mode:
@@ -450,13 +454,13 @@ def web_config(lay: Layout, keys=(), enable=(), disable=(), env=(), off: bool = 
     # IN-01：聯網來源原本沒啟用時，只帶 --key／--env／--key-mode／--usage-guard 是「存偏好」，不可順便註冊 6 個 MCP、改 env
     # （docs/video.md 教使用者用 `web --key youtube=…` 存影片金鑰）。不帶任何參數、--enable／--disable、--off、或已啟用時照舊同步。
     prefs_only = (not m["web"].get("enabled") and not off and not enable and not disable
-                  and bool(keys or env or key_mode or usage_guard is not None or transport is not None))
+                  and bool(keys or add_keys or del_keys or env or key_mode or usage_guard is not None or transport is not None))
     if not show and (not prefs_only or usage_guard is not None):
         try:
             _preflight(lay)  # IN-04：接下來會寫 settings.json
         except ValueError as e:
             return 2, [str(e)]
-    if keys or env or enable or disable or key_mode or usage_guard is not None or transport is not None:
+    if keys or add_keys or del_keys or env or enable or disable or key_mode or usage_guard is not None or transport is not None:
         web.save_local(lay, local)
         log.append(f"本機偏好已寫入 {web.local_path(lay)}（不進 repo、update／uninstall 不動）")
     if show:
@@ -464,7 +468,7 @@ def web_config(lay: Layout, keys=(), enable=(), disable=(), env=(), off: bool = 
         head = "將啟用的 MCP：" if m["web"].get("enabled") else "啟用後將註冊的 MCP（目前未啟用；`install.py web` 或 `update --with-web` 可開）："
         log.append(head + (", ".join(f"{n} → {web.mask(v['url'], local)}" for n, v in want.items()) or "無"))
         log.append("env：" + ", ".join(f"{k}={v}" for k, v in web.desired_env(web.sources(lay), local).items()))
-        log.append("本機金鑰：" + (", ".join(sorted(k for k, v in (local.get('keys') or {}).items() if v)) or "無"))
+        log.append("本機金鑰：" + web.key_summary(local) + "（×N＝存了 N 把，依序輪替；MCP 只帶第一把）")
         log.append("接法：" + ("tools/websearch.py（不註冊 MCP；`--web-transport mcp` 可改回）" if web.transport(local) == "script"
                               else "註冊成 MCP（`--web-transport script` 改用腳本、每個請求省數千 token）"))
         keyed = sorted(n for n in want if n.endswith("-key"))

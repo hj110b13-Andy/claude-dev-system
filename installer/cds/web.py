@@ -94,6 +94,42 @@ def _entry(spec: dict, key: str | None = None) -> dict:
     return {"url": url, "headers": headers}
 
 
+def key_list(value) -> list[str]:
+    """local.json keys[名稱] 的值 → 金鑰清單（0.48.0 起可存多把）：字串＝一把；清單＝多把依序使用；去空白、去空值、去重複。
+    同一條規則在 tools/keypool.py key_list()（exe 不能 import tools/）；tests/test_keypool.py 比對兩邊一致。"""
+    items = [value] if isinstance(value, str) else (value if isinstance(value, list) else [])
+    out: list[str] = []
+    for v in items:
+        s = v.strip() if isinstance(v, str) else ""
+        if s and s not in out:
+            out.append(s)
+    return out
+
+
+def keys_of(local: dict, name: str) -> list[str]:
+    return key_list((local.get("keys") or {}).get(name))
+
+
+def store_keys(local: dict, name: str, values: list[str]) -> None:
+    """寫回 keys[名稱]：一把存字串（與舊版、其他專案讀 local.json 的程式相容），多把存清單，零把刪掉。"""
+    vals = key_list(values)
+    ks = local.setdefault("keys", {})
+    if not vals:
+        ks.pop(name, None)
+    else:
+        ks[name] = vals[0] if len(vals) == 1 else vals
+
+
+def key_summary(local: dict) -> str:
+    """「gemini×2, tavily」：有設定的金鑰名稱與把數（不含值）。"""
+    rows = []
+    for k in sorted(local.get("keys") or {}):
+        n = len(keys_of(local, k))
+        if n:
+            rows.append(f"{k}×{n}" if n > 1 else k)
+    return ", ".join(rows) or "無"
+
+
 def key_mode(local: dict, name: str) -> str:
     m = (local.get("keyMode") or {}).get(name)
     return m if m in KEY_MODES else "fallback"
@@ -112,7 +148,7 @@ def desired_servers(src: dict, local: dict) -> dict[str, dict]:
             on = False
         if not on:
             continue
-        key = (local.get("keys") or {}).get(spec.get("keyName") or name)
+        key = (keys_of(local, spec.get("keyName") or name) or [None])[0]  # MCP 一個伺服器只能帶一把：用第一把；其餘由 websearch.py 輪替（desired_registry）
         keyable = bool(spec.get("keyParam") or spec.get("keyHeader"))
         mode = key_mode(local, name)
         if key and keyable and mode == "always":
@@ -125,6 +161,19 @@ def desired_servers(src: dict, local: dict) -> dict[str, dict]:
     return out
 
 
+def desired_registry(src: dict, local: dict) -> dict[str, dict]:
+    """tools/websearch.py 的伺服器清單：desired_servers()＋同一家的第 2、3…把金鑰（<名稱>-key2、-key3…）。
+    0.48.0 使用者：「金鑰版也不能用再看看有沒有其他相同的但不同金鑰可用，直到都沒有才用其他替代金鑰」。
+    MCP 不註冊這些（每多一個伺服器每次請求多讀一份工具說明），只給腳本輪替用。"""
+    out = desired_servers(src, local)
+    for name, spec in (src.get("mcpServers") or {}).items():
+        if name not in out or not (spec.get("keyParam") or spec.get("keyHeader")) or key_mode(local, name) == "free":
+            continue
+        for i, k in enumerate(keys_of(local, spec.get("keyName") or name)[1:], start=2):
+            out[f"{name}-key{i}"] = _entry(spec, k)
+    return out
+
+
 def desired_env(src: dict, local: dict) -> dict[str, str]:
     env = {k: str(v) for k, v in (src.get("env") or {}).items() if not k.startswith("_")}
     env.update({k: str(v) for k, v in (local.get("env") or {}).items()})
@@ -133,7 +182,7 @@ def desired_env(src: dict, local: dict) -> dict[str, str]:
 
 def mask(text: str, local: dict) -> str:
     """把金鑰值遮成 ***；URL 編碼後的形式也遮（金鑰會出現在 `claude mcp add` 的命令列與 ~/.claude.json，這是 Claude Code 的設計，本工具只能保證不印出來）。"""
-    for v in (local.get("keys") or {}).values():
+    for v in [k for name in (local.get("keys") or {}) for k in keys_of(local, name)]:
         if v:
             text = text.replace(str(v), "***")
             q = urllib.parse.quote(str(v), safe="")
@@ -187,7 +236,7 @@ def transport(local: dict) -> str:
 
 
 def mcp_servers(src: dict, local: dict) -> dict[str, dict]:
-    """要註冊成 MCP 的伺服器：transport＝mcp 才是 desired_servers()，script 時為空（伺服器清單仍由 desired_servers 寫給腳本）。"""
+    """要註冊成 MCP 的伺服器：transport＝mcp 才是 desired_servers()，script 時為空（伺服器清單由 desired_registry 寫給腳本）。"""
     return desired_servers(src, local) if transport(local) == "mcp" else {}
 
 
@@ -197,7 +246,7 @@ def registry_path(lay: Layout) -> Path:
 
 
 def write_registry(lay: Layout, want: dict[str, dict]) -> None:
-    """把 desired_servers() 的結果寫給 tools/websearch.py（唯一來源仍是 desired_servers，腳本不自己組網址與金鑰）。
+    """把 desired_registry() 的結果寫給 tools/websearch.py（唯一來源是 desired_servers／desired_registry，腳本不自己組網址與金鑰）。
     want 為空（聯網來源關閉）就刪檔。"""
     p = registry_path(lay)
     if not want:
@@ -217,7 +266,7 @@ def sync_mcp(lay: Layout, old: dict, runner=default_runner, log: list | None = N
     if defer is None:
         defer = runner is default_runner and defer_supported()
     src, local = sources(lay), load_local(lay)
-    write_registry(lay, desired_servers(src, local))
+    write_registry(lay, desired_registry(src, local))
     want, have = mcp_servers(src, local), installed_servers(lay)
     mine = set(old.get("mcpAdded", []))
     rec = {"mcpAdded": [], "skipped": []}
@@ -328,7 +377,7 @@ def verify_rows(lay: Layout, rec: dict, settings: dict) -> list[tuple[str, str]]
     want, have = mcp_servers(src, local), installed_servers(lay)
     if transport(local) == "script":
         reg = (read_json(registry_path(lay)) or {}).get("servers") if registry_path(lay).exists() else None
-        n = len(desired_servers(src, local))
+        n = len(desired_registry(src, local))
         rows.append((OK, f"聯網來源走 tools/websearch.py（不註冊 MCP）：伺服器清單 {len(reg)} 個") if reg is not None and len(reg) == n
                     else (BAD, f"tools/websearch.py 的伺服器清單不存在或過期（應有 {n} 個；重跑 `install.py web`）"))
     for name in rec.get("mcpAdded", []):
@@ -351,8 +400,7 @@ def verify_rows(lay: Layout, rec: dict, settings: dict) -> list[tuple[str, str]]
             rows.append((WARN, f"env {k}={env.get(k)} 為使用者自行設定，未覆蓋"))
         else:
             rows.append((BAD, f"env {k} 未寫入"))
-    keys = local.get("keys") or {}
-    rows.append((OK, "本機金鑰：" + (", ".join(sorted(k for k, v in keys.items() if v)) or "無") + f"（{local_path(lay)}）"))
+    rows.append((OK, "本機金鑰：" + key_summary(local) + f"（{local_path(lay)}）"))
     return rows
 
 
@@ -363,11 +411,45 @@ def _kv_error(flag: str, fmt: str, kv: str) -> ValueError:
     return ValueError(f"{flag} 格式應為 {fmt}{shown}；名稱與「=」之間不可有空格，值不可含換行")
 
 
-def set_key_arg(local: dict, kv: str) -> None:
+def _split_kv(flag: str, kv: str) -> tuple[str, str]:
     m = re.fullmatch(r"([A-Za-z0-9_-]+)=(.*)", kv.strip())
     if not m:
-        raise _kv_error("--key", "名稱=值", kv)
-    local.setdefault("keys", {})[m.group(1)] = m.group(2)
+        raise _kv_error(flag, "名稱=值", kv)
+    return m.group(1), m.group(2).strip()
+
+
+def set_key_arg(local: dict, kv: str) -> None:
+    """單一 `--key 名稱=值`：把這個名稱換成只有這一把（值空白＝清除）。"""
+    set_key_args(local, [kv])
+
+
+def set_key_args(local: dict, kvs) -> None:
+    """`--key` 可重複：同一名稱給幾次就存幾把，順序即使用順序（`--key gemini=A --key gemini=B`）；值全空＝清除這個名稱。
+    一次呼叫內同名的全部值一起取代舊清單——視窗按套用時把每個名稱的完整清單這樣傳進來。"""
+    groups: dict[str, list[str]] = {}
+    for kv in kvs:
+        n, v = _split_kv("--key", kv)
+        groups.setdefault(n, []).append(v)
+    for n, vals in groups.items():
+        store_keys(local, n, vals)
+
+
+def add_key_arg(local: dict, kv: str) -> None:
+    """`--add-key 名稱=值`：在這個名稱的清單最後再加一把（已存在就不重複加）。"""
+    n, v = _split_kv("--add-key", kv)
+    if not v:
+        raise ValueError("--add-key 的值不可空白")
+    store_keys(local, n, keys_of(local, n) + [v])
+
+
+def del_key_arg(local: dict, kv: str) -> None:
+    """`--del-key 名稱=序號`：刪掉第幾把（從 1 算；`web --show` 會列每個名稱有幾把）。"""
+    n, v = _split_kv("--del-key", kv)
+    cur = keys_of(local, n)
+    if not v.isdigit() or not 1 <= int(v) <= len(cur):
+        raise ValueError(f"--del-key 格式應為 名稱=序號；{n} 目前有 {len(cur)} 把，序號要在 1～{len(cur)}" if cur else f"--del-key：{n} 沒有金鑰")
+    del cur[int(v) - 1]
+    store_keys(local, n, cur)
 
 
 def set_key_mode_arg(local: dict, kv: str) -> None:

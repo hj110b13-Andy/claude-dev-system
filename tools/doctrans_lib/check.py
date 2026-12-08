@@ -10,7 +10,7 @@ import json
 import re
 import time
 
-from .common import FIG_ID, Doc, call_chain, load_key
+from .common import FIG_ID, Doc, ask, make_pool
 
 RPROMPT = """你是資深硬體工程師，負責審閱規格書譯文。以下是 {product} 規格書同一段的英文原文與台灣繁中譯文（譯文是語意整理版，允許改寫語序、加「譯註／說明」）。
 只找「意思與原文不符」：數值或單位錯、方向弄反（輸入／輸出、傳送／接收、致能／禁能、1／0）、R/W 或預設值錯、腳位／暫存器／位元對應錯、漏掉影響設計的條件、名詞誤譯（例如 Tray 譯成管裝、bit 與 byte 混用）。
@@ -40,10 +40,9 @@ def review(d: Doc, ids: list[str], model: str | None = None) -> int:
     out = d.root / "review"
     out.mkdir(exist_ok=True)
     (d.chunks / "bak").mkdir(exist_ok=True)
-    key = load_key()
+    pool = make_pool(print)
     chunks = {c["id"]: c for c in d.build_chunks()}
     ids = ids or list(chunks)
-    dead: set[str] = set()
     bad = 0
     for i in ids:
         f = d.chunks / f"{i}.md"
@@ -53,7 +52,7 @@ def review(d: Doc, ids: list[str], model: str | None = None) -> int:
         prompt = RPROMPT.replace("{product}", d.cfg.get("product") or d.cfg.get("title", "")).replace("{src}", chunks[i]["text"]).replace("{zh}", zh)
         res, used = None, ""
         for _ in range(2):
-            r = call_chain([model] if model else d.models("review"), key, prompt, dead, log=print)
+            r = ask(pool, "review", prompt, [model] if model else d.models("review"), log=print)
             if not r:
                 break
             try:

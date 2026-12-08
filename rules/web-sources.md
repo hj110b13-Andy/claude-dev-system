@@ -127,6 +127,8 @@ urllib.request.urlopen(url, context=ctx)
 5. 沒有 `-key` 版（使用者沒填金鑰），或 `-key` 版也回 429／5xx／402（金鑰額度用完）→ 這一次照第 1a 節換另一個索引，並在回覆裡寫一句「X 的金鑰額度已用完」提醒使用者（這句不受第 7 節精簡格式影響，一定要寫）。
 6. 用了 `-key` 版時，回覆裡用一句話寫明哪幾次用了金鑰版，讓使用者知道額度被用到（不必展開整段「查證過程」）。
 
+**同一服務多把金鑰（0.48.0）**：`local.json` 的 `keys[名稱]` 可以是清單。MCP 只帶第一把（每多一個伺服器每次請求多讀一份說明）；`websearch.py` 依序試 `<名稱>` → `<名稱>-key` → `<名稱>-key2`…，同一家全部不能用才換下一家。MCP 模式下第 5 條的「金鑰版也用完」：先改用 `websearch.py search "…" --via <名稱>-key2`（從第 2 把往後試），都不行才換索引。
+
 為什麼是 3 次不是「幾分鐘後」：Claude 沒有可靠的時鐘，次數才判得準；要改只動這個數字。exa 的金鑰版額度用完回 402：走第 5 條換索引，免金鑰版 `exa` 仍可用，不必清掉金鑰（下月 1 日自動恢復）。
 
 ## 3. 即時數值開放 API（免金鑰、免費）
@@ -184,7 +186,7 @@ urllib.request.urlopen(url, context=ctx)
 | `tavily`、`exa`、`context7` | 見第 2 節 | 提高對應 MCP 額度 | | 由安裝器 `install.py web --key 名稱=值` 寫入並重註冊 MCP |
 | `tdx_id`＋`tdx_secret` | TDX 運輸資料流通服務（交通部） | **停車場結構化靜態資料**：類型（平面／立體／地下／機械）、車位數、地址、電話；部分縣市另有營業時間、出入口限高、費率。也有公車／台鐵／高鐵站點靜態資料 | 基礎會員 **5 次／分／金鑰**、3 點／月（基礎服務 1,500 次＝1 點）；訂閱頁無「學術方案」級別，學術／加盟單位是付費方案的費用減免（需核定） | https://tdx.transportdata.tw/ 註冊 → 會員中心 → 資料服務 → API 金鑰（用「API 金鑰內容」的 Client Id／Secret，不是 MQTT 那組） |
 
-用法（Claude 用 `Read` 讀 `local.json` 取金鑰；**金鑰不可出現在回覆或 commit**，引用網址時遮成 `***`）：
+用法（Claude 用 `Read` 讀 `local.json` 取金鑰；**金鑰不可出現在回覆或 commit**，引用網址時遮成 `***`）。`keys[名稱]` 是清單時（0.48.0 起可存多把）先用第一把，回額度用完（429、403 quota、「已經到期」）才換下一把，全部用完再告訴使用者：
 - CWA：`https://opendata.cwa.gov.tw/api/v1/rest/datastore/<資料集ID>?Authorization=<金鑰>&locationName=臺北市`。常用：36 小時預報 `F-C0032-001`、鄉鎮一週 `F-D0047-091`、**顯著有感地震報告 `E-A0015-001`**（回應 `records.Earthquake[].ReportContent`）、警特報 `W-C0033-001`、**潮汐預報 `F-A0021-001`**（參數 `LocationName=臺中市梧棲區` 等沿海鄉鎮；回 `records.TideForecasts[].Location.TimePeriods.Daily[]`，每日有 `Date`、`LunarDate`、**`TideRange`（大／中／小）**、`Time[]` 潮時與潮高，一次約 32 天、**日期未排序要自己 sort**；2026-10-27 實測）。
 - 環境部（會員金鑰每個 API 每天 5,000 次、非會員 300 次；官方 API 介接服務條款，2026-11-01 查）：`https://data.moenv.gov.tw/api/v2/aqx_p_432?api_key=<金鑰>&limit=100&format=JSON`（`aqx_p_432` 為各測站即時 AQI；回應**最外層是陣列**，欄位 `sitename`、`county`、`aqi`、`pm2.5`、`status`、`publishtime`，每小時更新）。該站憑證鏈在 Python 3.13+ `urllib` 會被擋（Missing Subject Key Identifier，TWCA 根憑證缺 SKI）：用 `WebFetch`／`curl`，或 Python 依第 2b 節只清 `VERIFY_X509_STRICT`；不可關閉憑證驗證。2026-10-26 以本機金鑰實測 200。
 - OpenAQ：`https://api.openaq.org/v3/locations?coordinates=25.03,121.56&radius=10000&limit=5`（header `X-API-Key`；2026-10-26 以本機金鑰實測 200，台北 10 km 內 3 站），再以 location id 查 `/v3/locations/<id>/latest`。
@@ -276,7 +278,7 @@ Claude 不能直接「看」影片（Claude API 只收 JPEG／PNG／GIF／WebP �
 | 看畫面 | `frames 網址 --max 12` | 下載 ≤720p → ffmpeg 場景切換截圖（太少自動改等距）→ `frames/index.txt` 有時間點 → Read 看圖。畫面字幕型影片（只有配樂、字都燒在畫面上）靠這個 |
 | 觀看／按讚／留言數 | `stats 網址` | YouTube Data API `videos.list`，1 單位 |
 | 留言 | `comments 網址 -n 20` | YouTube Data API，1 單位；留言是網友說法 |
-| 逐幀理解、畫面動作、招牌文字、無聲影片 | `ask 網址 "問題" [--clip 1:20 3:00]` | Gemini（需 `gemini` 金鑰）：公開 YouTube 免下載；本機檔案走 Files API 上傳。免費層 YouTube 每天 8 小時；官方標示預覽版「Pricing and rate limits are likely to change」（https://ai.google.dev/gemini-api/docs/video-understanding ）。**更緊的限制是每日請求數**（2026-11-01 AI Studio Rate Limit 頁實看，Free tier）：3.8 Flash／3 Flash／3.6 Flash 每天 20 次、每分鐘 5 次；3.5 Flash Lite 與 3.1 Flash Lite 每天 500 次、每分鐘 15 次。工具撞 429 會自動換 `geminiFallbackModels`（預設先 3.5 Flash Lite），一題 `ask` 不要超過 3 次 |
+| 逐幀理解、畫面動作、招牌文字、無聲影片 | `ask 網址 "問題" [--clip 1:20 3:00]` | Gemini（需 `gemini` 金鑰）：公開 YouTube 免下載；本機檔案走 Files API 上傳。免費層 YouTube 每天 8 小時；官方標示預覽版「Pricing and rate limits are likely to change」（https://ai.google.dev/gemini-api/docs/video-understanding ）。**更緊的限制是每日請求數**（2026-11-01 AI Studio Rate Limit 頁實看，Free tier）：3.8 Flash／3 Flash／3.6 Flash 每天 20 次、每分鐘 5 次；3.5 Flash Lite 與 3.1 Flash Lite 每天 500 次、每分鐘 15 次。0.48.0 起模型預設 `auto`：依當下價格頁與模型列表，免費能用的最高等先，每個模型先試遍所有 `gemini` 金鑰才降一級（`tools/gemini_pool.py status` 看順序與冷卻）；`--model 代碼` 只用那個模型。一題 `ask` 不要超過 3 次 |
 | 指定時間點的畫面 | `frames 網址 --at 12:30,14:05` | 逐字稿說「這個／這裡／看一下」時，截那一秒的畫面；每個時間點一張 |
 | 進行中的直播 | `transcript／frames／ask 網址 --live 300` | 用 ffmpeg 錄 N 秒（10–900）成本機檔再處理；**不是持續監看**，是「錄一段」。實測 24 小時新聞台 45 秒錄 33 秒、語音辨識正確。回答標「直播擷取時間 YYYY-MM-DD HH:MM、N 秒」 |
 | 本機 mp4 | 以上 `transcript`／`frames`／`ask` 都收檔案路徑 | 雲端分享連結要先請使用者下載到本機 |

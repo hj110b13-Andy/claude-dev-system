@@ -44,6 +44,18 @@ python installer/install.py web --usage-guard off                   # 關掉整�
 - **TDX（交通部）**：https://tdx.transportdata.tw/ 註冊 → 會員中心 → 資料服務 → API 金鑰，取「API 金鑰內容」的 Client Id／Secret：`web --key tdx_id=… --key tdx_secret=…`。免費 5 次／分，只用於停車場等靜態資料單筆查詢。
 - **YouTube Data API（`youtube`）與 Gemini（`gemini`）**：影片來源用，步驟（含實際畫面核對）見 `docs/video.md`。
 
+## 同一服務多把金鑰（0.48.0 起）
+
+每個名稱可以存多把，依序輪替（一把額度用完換下一把；同一家都不能用才換別家）。設定視窗每把一列，有「＋ 再加一把」「刪除」；終端機：
+
+```bash
+python installer/install.py web --key gemini=第一把 --key gemini=第二把   # 同一名稱給幾次就存幾把（整份取代）
+python installer/install.py web --add-key gemini=第三把                   # 再加一把，不動原有的
+python installer/install.py web --del-key gemini=2                        # 刪掉第 2 把（--show 看每個名稱有幾把）
+```
+
+搜尋類：MCP 只帶第一把；`tools/websearch.py` 會試 `<名稱>-key`、`-key2`…。Gemini：`tools/gemini_pool.py` 依「最高等模型 × 每把金鑰」都用完才降一級；官方額度以 Google Cloud 專案計算、不是以金鑰計算，**同一專案建多把金鑰不會多出額度**，要不同專案的金鑰才有用（aistudio.google.com/docs/rate-limits）。
+
 ## 免費優先（搜尋類金鑰的模式，0.7.0 起）
 
 金鑰模式三種：`fallback`（預設，免費優先，雙註冊）、`always`（只金鑰版）、`free`（只免金鑰版，金鑰留著不用）；雙註冊每次工具呼叫多讀約 9,400 token 的伺服器說明（五個服務）。填了 exa／tavily／context7／parallel／firecrawl 的金鑰後，安裝器預設同時註冊**免金鑰版** `<名稱>` 與**金鑰版** `<名稱>-key`；規則（`rules/web-sources.md` 第 2c 節）先用免金鑰版，回 429／5xx／402 才用 `-key` 版，之後連續 3 次用 `-key`、第 4 次再試免金鑰。想一律用金鑰：`web --key-mode exa=always`（只註冊金鑰版）；改回：`--key-mode exa=fallback`。`web --show` 會列出目前模式。

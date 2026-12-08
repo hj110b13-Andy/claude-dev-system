@@ -2,28 +2,18 @@
 
 設定檔放在每份文件的工作資料夾（init 產生），可手改：
   pdf、title（型號）、subtitle、doc_id、copyright、product（給提示詞的產品說明）、regions（分段）、
-  models（deep／table／review 各自的模型順序）、fig_fixes（圖中術語人工修正）、content_width（原書內文寬 pt）
+  models（選填：deep／table／review／figure 各自手寫的模型順序；不寫＝依當下價格頁與模型列表自動排，見 tools/gemini_pool.py）、fig_fixes（圖中術語人工修正）、content_width（原書內文寬 pt）
 """
 from __future__ import annotations
 
 import json
-import os
 import re
-import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
-API = "https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
-
-# 2026-12-04 實測（KSZ8863 規格書）：免費方案 gemini-4-hydrogen 品質最好（每天 20 次），3.8/3.6 Flash 每天 20 次常 503，
-# 3.5/3.1 Flash-Lite 每天 500 次當大量備援。深度整理優先 Hydrogen。
-DEFAULT_MODELS = {
-    "deep": ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"],
-    "table": ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
-    "review": ["gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"],
-    "figure": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
-}
+# 用途 → gemini_pool 的排序方式（0.48.0 起模型不寫死：依當下價格頁與每把金鑰的模型列表排序，見 tools/gemini_pool.py）。
+# best＝免費能用的最高等先（2026-12-04 KSZ8863 實測 gemini-4-hydrogen 品質最好、每天 20 次）；
+# bulk＝圖中標籤這類一份文件幾十次的短工作，flash-lite 家族先（每天次數多），不搶 best 的高等模型額度。
+KIND_PROFILE = {"deep": "best", "table": "best", "review": "best", "figure": "bulk"}
 TABLE_HINT = re.compile(r"REGISTER|ELECTRICAL|TIMING|PACKAG|OPERATING|CHARACTERISTIC|RATINGS|APPENDIX|PRODUCT IDENT|SPECIFICATION|"
                         r"MECHANICAL|ORDER|REVISION|MEMORY MAP", re.I)
 # 圖表編號：Microchip「3-1」、TI「7-1」、ST／ADI／NXP「12」。
@@ -75,8 +65,9 @@ class Doc:
     def pdf(self) -> Path:
         return Path(self.cfg["pdf"])
 
-    def models(self, kind: str) -> list[str]:
-        return (self.cfg.get("models") or {}).get(kind) or DEFAULT_MODELS[kind]
+    def models(self, kind: str) -> list[str] | None:
+        """doctrans.json 手寫的模型順序；沒寫回 None＝自動排序（ask 依 KIND_PROFILE）。"""
+        return (self.cfg.get("models") or {}).get(kind) or None
 
     def is_noise(self, line: str) -> bool:
         s = line.strip()
@@ -253,51 +244,27 @@ def detect_noise(src_lines: list[str], title: str, pages: int, heads: list | Non
     return sorted(out)
 
 
-def load_key() -> str:
-    """Gemini 金鑰：環境變數 GEMINI_API_KEY 優先，否則 <CLAUDE_HOME>/claude-dev-system/config/local.json 的 keys.gemini。"""
-    if os.environ.get("GEMINI_API_KEY"):
-        return os.environ["GEMINI_API_KEY"]
-    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    p = home / "claude-dev-system" / "config" / "local.json"
+def make_pool(log=print):
+    """Gemini 金鑰池（tools/gemini_pool.py）：多把金鑰、模型依當下價格頁與模型列表排序（0.48.0）。沒有金鑰就結束程式。"""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    import gemini_pool
+    pool = gemini_pool.Pool(log=log)
+    if not pool.keys:
+        raise SystemExit("找不到 Gemini 金鑰（GEMINI_API_KEY，或設定視窗／`install.py web --key gemini=…`；可填多把，不同 Google 專案的金鑰才會多出額度）")
+    return pool
+
+
+def ask(pool, kind: str, prompt: str, models: list[str] | None = None, log=print) -> tuple[str, str] | None:
+    """依用途呼叫 Gemini：models（doctrans.json 手寫或 --model）有給就照那個順序，否則依 KIND_PROFILE 自動排序。
+    每個模型先試遍所有金鑰才換下一個模型。全部不能用回 None（原因已印出；pool.busy 非空＝有模型只是過載，可稍後再試）。"""
+    import gemini_pool
     try:
-        return json.loads(p.read_text(encoding="utf-8"))["keys"]["gemini"]
-    except Exception as e:  # noqa: BLE001
-        raise SystemExit(f"找不到 Gemini 金鑰（GEMINI_API_KEY 或 {p} 的 keys.gemini）：{e}")
-
-
-def call(model: str, key: str, prompt: str, timeout: int = 600) -> str:
-    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 65536}}
-    req = urllib.request.Request(API.format(m=model), json.dumps(body).encode("utf-8"),
-                                 {"Content-Type": "application/json", "x-goog-api-key": key})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = json.load(r)
-    cand = data["candidates"][0]
-    if cand.get("finishReason") not in ("STOP", None):
-        raise RuntimeError(f"finishReason={cand.get('finishReason')}")
-    return "".join(p.get("text", "") for p in cand["content"]["parts"] if not p.get("thought")).strip()
-
-
-def call_chain(models: list[str], key: str, prompt: str, dead: set[str], log=print) -> tuple[str, str] | None:
-    """依序試模型：503 忙碌重試一次就換下一個；429 當日額度用完記進 dead；全部失敗回 None。"""
-    for m in models:
-        if m in dead:
-            continue
-        for attempt in range(2):
-            try:
-                return call(m, key, prompt), m
-            except urllib.error.HTTPError as e:
-                msg = e.read().decode("utf-8", "replace")[:160]
-                if e.code == 429:
-                    log(f"[額度] {m} 429，換下一個模型：{msg[:80]}")
-                    dead.add(m)
-                    break
-                if e.code in (500, 503, 504) and attempt == 0:
-                    time.sleep(20)
-                    continue
-                log(f"[錯誤] {m} HTTP {e.code}：{msg[:80]}")
-                break
-            except Exception as e:  # noqa: BLE001  逾時、輸出被截斷
-                log(f"[錯誤] {m} {type(e).__name__}: {str(e)[:100]}")
-                break
-    return None
+        text, model, lab = pool.generate(gemini_pool.text_body(prompt, max_output=65536), profile=KIND_PROFILE.get(kind, "best"),
+                                         need_tokens=gemini_pool.estimate_tokens(prompt) + 1000, models=models)
+    except gemini_pool.Exhausted as e:
+        log(f"[額度] {e}")
+        return None
+    if len(pool.keys) > 1:
+        log(f"[Gemini] {model}（{lab}）")
+    return text, model

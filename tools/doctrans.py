@@ -12,7 +12,7 @@
   py -3 doctrans.py pdf                        # 排版輸出 PDF（含表格儲存格核對）
   py -3 doctrans.py all                        # run → figures → review → verify → pdf
 
-相依（選用）：markitdown[pdf]、pymupdf、markdown；Chrome 或 Edge。金鑰：GEMINI_API_KEY 或 local.json 的 keys.gemini。
+相依（選用）：markitdown[pdf]、pymupdf、markdown；Chrome 或 Edge。金鑰：GEMINI_API_KEY 或 local.json 的 keys.gemini（可多把，輪替與模型排序見 tools/gemini_pool.py）。
 流程與經驗見 skill cds-doc-translate。
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from doctrans_lib.common import Doc, auto_regions, chapter_heads, detect_noise, outline_heads  # noqa: E402
+from doctrans_lib.common import KIND_PROFILE, Doc, auto_regions, chapter_heads, detect_noise, outline_heads  # noqa: E402
 
 
 def check_env() -> int:
@@ -36,12 +36,10 @@ def check_env() -> int:
     for mod, pip in (("markitdown", "markitdown[pdf]"), ("pymupdf", "pymupdf"), ("markdown", "markdown")):
         ok = importlib.util.find_spec(mod) is not None
         rows.append((ok, f"套件 {mod}", "" if ok else f"`{sys.executable} -m pip install \"{pip}\"`，或 `install.py update --with-devtools`"))
-    try:
-        from doctrans_lib.common import load_key
-        load_key()
-        rows.append((True, "Gemini 金鑰", ""))
-    except SystemExit:
-        rows.append((False, "Gemini 金鑰", "到 https://aistudio.google.com/api-keys 建金鑰（使用者自己按），再 `install.py web --key gemini=<金鑰>` 或設環境變數 GEMINI_API_KEY"))
+    import keypool
+    nk = len(keypool.load_keys("gemini", "GEMINI_API_KEY"))
+    rows.append((nk > 0, f"Gemini 金鑰（{nk} 把）" if nk else "Gemini 金鑰",
+                 "" if nk else "到 https://aistudio.google.com/api-keys 建金鑰（使用者自己按），再 `install.py web --key gemini=<金鑰>`（可多把：不同 Google 專案的金鑰才會多出額度）或設環境變數 GEMINI_API_KEY"))
     exe = next((c for c in CHROME if c.exists()), None)
     rows.append((bool(exe), "Chrome／Edge（印 PDF）", "" if exe else "安裝 Chrome 或 Edge"))
     for ok, name, fix in rows:
@@ -173,7 +171,7 @@ def main(argv=None) -> int:
     ids = [x for x in a.args if re.fullmatch(r"\d{3}", x)]
     if a.cmd == "plan":
         for c in d.build_chunks():
-            print(c["id"], c["kind"], d.models(c["kind"])[0], c["region"], f"第{c['part']}段", len(c["text"]))
+            print(c["id"], c["kind"], (d.models(c["kind"]) or ["自動（" + KIND_PROFILE.get(c["kind"], "best") + "）"])[0], c["region"], f"第{c['part']}段", len(c["text"]))
         return 0
     if a.cmd == "run":
         return translate.run(d, a.limit)

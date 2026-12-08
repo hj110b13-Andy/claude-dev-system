@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import time
 
-from .common import Doc, call_chain, load_key
+from .common import Doc, ask, make_pool
 
 # 規則 9～11 是 2026-12-04 KSZ8863 實測後補的：Gemini 會自己把圖轉寫成文字、把表名塞進表格第一列或留英文表頭、默默更正原文筆誤。
 PROMPT = """你是資深硬體工程師兼技術譯者。以下是 {product} 規格書的一段英文原文（由 PDF 轉出的純文字，表格欄位可能錯位、符號可能亂碼）。
@@ -38,13 +38,15 @@ def write_chunk(doc: Doc, c: dict, model: str, text: str) -> None:
 
 
 def run(doc: Doc, limit: int | None = None, rounds: int = 10) -> int:
-    """翻譯尚未完成的段；全部模型都忙碌時等 2 分鐘重試整輪（最多 rounds 輪）；429 用完就停，隔天（太平洋時間午夜重置）再跑。"""
-    key = load_key()
+    """翻譯尚未完成的段；模型過載（503）時等 2 分鐘重試整輪（最多 rounds 輪）；所有金鑰的候選模型當日額度都用完就停，
+    隔天（太平洋時間午夜重置）再跑。冷卻紀錄存在 state/keypool.json，下次跑會直接跳過已用完的金鑰／模型。"""
+    log = lambda s: print(s, flush=True)  # noqa: E731
+    pool = make_pool(log)
     if doc.cfg.get("fig_uncaptioned") and not (doc.figs / "figs.json").exists():
         from . import figures  # 沒圖說的圖要先找出來，原文才會帶 [[FIG P…]] 標記（scan 不呼叫 API）
         figures.scan(doc)
     for r in range(rounds):
-        dead: set[str] = set()
+        pool.busy.clear()
         done = 0
         stuck = None
         for c in doc.build_chunks():
@@ -52,7 +54,7 @@ def run(doc: Doc, limit: int | None = None, rounds: int = 10) -> int:
                 continue
             if limit is not None and done >= limit:
                 break
-            res = call_chain(doc.models(c["kind"]), key, prompt_for(doc, c), dead, log=lambda s: print(s, flush=True))
+            res = ask(pool, c["kind"], prompt_for(doc, c), doc.models(c["kind"]), log=log)
             if not res:
                 stuck = c
                 break
@@ -64,8 +66,9 @@ def run(doc: Doc, limit: int | None = None, rounds: int = 10) -> int:
             left = sum(1 for c in doc.build_chunks() if not (doc.chunks / f"{c['id']}.md").exists())
             print(f"[結束] 剩 {left} 段", flush=True)
             return 0
-        if all(m in dead for m in doc.models(stuck["kind"])):
-            print(f"[停止] {stuck['id']} 今天額度用完，太平洋時間午夜重置後再跑 run", flush=True)
+        if not pool.busy:
+            print(f"[停止] {stuck['id']} 所有金鑰的候選模型今天額度都用完，太平洋時間午夜重置後再跑 run"
+                  "（`py -3 tools/gemini_pool.py status` 看各金鑰冷卻到幾點）", flush=True)
             return 3
         print(f"[等待] 模型忙碌，第 {r + 1}/{rounds} 輪，120s 後重試", flush=True)
         time.sleep(120)
@@ -74,13 +77,14 @@ def run(doc: Doc, limit: int | None = None, rounds: int = 10) -> int:
 
 def redo(doc: Doc, ids: list[str], model: str | None) -> int:
     """指定段落重翻；舊檔備份到 chunks/bak/NNN.<舊模型>.md。"""
-    key = load_key()
+    log = lambda s: print(s, flush=True)  # noqa: E731
+    pool = make_pool(log)
     (doc.chunks / "bak").mkdir(exist_ok=True)
     chunks = {c["id"]: c for c in doc.build_chunks()}
     bad = 0
     for i in ids:
         c = chunks[i]
-        res = call_chain([model] if model else doc.models(c["kind"]), key, prompt_for(doc, c), set(), log=lambda s: print(s, flush=True))
+        res = ask(pool, c["kind"], prompt_for(doc, c), [model] if model else doc.models(c["kind"]), log=log)
         if not res:
             print(f"[失敗] {i} 保留原譯文", flush=True)
             bad += 1

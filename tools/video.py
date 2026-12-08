@@ -39,6 +39,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gemini_pool  # noqa: E402  多金鑰、多模型輪替（0.48.0）
+import keypool  # noqa: E402
+
 # ---------- 路徑與設定 ----------
 
 def claude_home() -> Path:
@@ -53,7 +57,7 @@ LOCAL_PATH = PAYLOAD / "config" / "local.json"
 DEFAULTS = {
     "cacheDir": "claude-dev-system/cache/video",
     "whisperModel": "medium",
-    "geminiModel": "gemini-flash-latest",
+    "geminiModel": "auto",
     "preferLangs": ["zh-TW", "zh-Hant", "zh", "zh-Hans", "en", "ja"],
     "previewLines": 40,
     "maxFrames": 40,
@@ -77,11 +81,13 @@ def load_config() -> dict:
 
 
 def load_keys() -> dict:
+    """名稱 → 金鑰清單（0.48.0 起每個名稱可存多把，依序輪替；規則在 keypool.key_list）。"""
     if not LOCAL_PATH.exists():
         return {}
     try:
         d = json.loads(LOCAL_PATH.read_text(encoding="utf-8"))
-        return {k: v for k, v in (d.get("keys") or {}).items() if v}
+        out = {k: keypool.key_list(v) for k, v in (d.get("keys") or {}).items()}
+        return {k: v for k, v in out.items() if v}
     except Exception:  # noqa: BLE001
         return {}
 
@@ -736,24 +742,41 @@ def extract_frames(src: str, mode: str, interval: float, max_frames: int) -> tup
 # ---------- YouTube Data API ----------
 
 def yt_api(path: str, params: dict) -> dict:
-    key = KEYS.get("youtube")
-    if not key:
+    """依序用每把 youtube 金鑰（0.48.0）：配額用完（403 quota）就記冷卻到太平洋時間午夜、換下一把；全部用完才結束。"""
+    keys = KEYS.get("youtube") or []
+    if not keys:
         die("沒有 `youtube` 金鑰（YouTube Data API）：`py -3 installer/install.py web --key youtube=…`；或改用免金鑰的 search／info", 2)
-    url = "https://www.googleapis.com/youtube/v3/" + path + "?" + urllib.parse.urlencode({**params, "key": key})
-    try:
-        with urllib.request.urlopen(url, timeout=30) as r:
-            return json.loads(r.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:  # 要放在 URLError 前面：HTTPError 是 URLError 的子類
-        body = e.read().decode("utf-8", "replace")
+    cd = keypool.Cooldown("youtube")
+    last = ""
+    for key in keys:
+        lab = keypool.key_label(keys, key)
+        if cd.until(key):
+            last = f"{lab} {cd.why(key)}"
+            continue
+        url = "https://www.googleapis.com/youtube/v3/" + path + "?" + urllib.parse.urlencode({**params, "key": key})
         try:
-            msg = json.loads(body)["error"]["message"]
-        except Exception:  # noqa: BLE001
-            msg = body[:200]
-        if e.code == 403 and "quota" in msg.lower():
-            die("YouTube Data API 今日配額用完（太平洋時間午夜重置）；改用免金鑰的 search／info。原文：" + msg, 3)
-        die(f"YouTube Data API {e.code}：{msg}", 3)
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        die(f"連不上 YouTube Data API（網路或逾時）：{getattr(e, 'reason', e)}", 3)
+            with urllib.request.urlopen(url, timeout=30) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:  # 要放在 URLError 前面：HTTPError 是 URLError 的子類
+            body = e.read().decode("utf-8", "replace")
+            try:
+                msg = json.loads(body)["error"]["message"]
+            except Exception:  # noqa: BLE001
+                msg = body[:200]
+            if e.code == 403 and "quota" in msg.lower():
+                cd.mark(key, "*", keypool.next_pacific_midnight(), "今日配額用完")
+                last = f"{lab} 今日配額用完"
+                if len(keys) > 1:
+                    warn(f"YouTube Data API {lab} 今日配額用完，換下一把")
+                continue
+            if e.code in (400, 403) and ("api key" in msg.lower() or "keyInvalid" in body):
+                last = f"{lab} 金鑰無效：{msg[:80]}"
+                warn(f"YouTube Data API {last}，換下一把")
+                continue
+            die(f"YouTube Data API {e.code}：{msg}", 3)
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            die(f"連不上 YouTube Data API（網路或逾時）：{getattr(e, 'reason', e)}", 3)
+    die(f"YouTube Data API 每把金鑰都不能用（{last}；配額太平洋時間午夜重置）；改用免金鑰的 search／info", 3)
 
 
 def iso_duration(s: str) -> str:
@@ -769,8 +792,9 @@ def iso_duration(s: str) -> str:
 GEMINI = "https://generativelanguage.googleapis.com"
 
 
-def gemini_req(method: str, url: str, data=None, headers: dict | None = None) -> tuple[dict, dict]:
-    key = KEYS.get("gemini")
+def gemini_req(method: str, url: str, data=None, headers: dict | None = None, key: str | None = None) -> tuple[dict, dict]:
+    """上傳檔案用（Files API）；生成內容改走 gemini_pool（多金鑰、多模型輪替）。key 不給＝第一把。"""
+    key = key or (KEYS.get("gemini") or [None])[0]
     if not key:
         die("沒有 `gemini` 金鑰：https://aistudio.google.com/api-keys 建立後 `py -3 installer/install.py web --key gemini=…`", 2)
     h = {"x-goog-api-key": key, **(headers or {})}
@@ -813,20 +837,20 @@ class GeminiError(Exception):
         self.code = code
 
 
-def gemini_upload(path: Path) -> dict:
-    """Files API 可續傳上傳：回 file 物件（uri、state）。等到 ACTIVE 才能用。"""
+def gemini_upload(path: Path, key: str | None = None) -> dict:
+    """Files API 可續傳上傳：回 file 物件（uri、state）。等到 ACTIVE 才能用。檔案屬於金鑰所在的專案，換金鑰要重傳。"""
     mime = {".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav",
             ".mkv": "video/x-matroska", ".avi": "video/x-msvideo"}.get(path.suffix.lower(), "video/mp4")
     size = path.stat().st_size
     meta = json.dumps({"file": {"display_name": path.name}}).encode("utf-8")
-    _, hdrs = gemini_req("POST", f"{GEMINI}/upload/v1beta/files", meta, {
+    _, hdrs = gemini_req("POST", f"{GEMINI}/upload/v1beta/files", meta, key=key, headers={
         "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start",
         "X-Goog-Upload-Header-Content-Length": str(size), "X-Goog-Upload-Header-Content-Type": mime, "Content-Type": "application/json"})
     up = next((v for k, v in hdrs.items() if k.lower() == "x-goog-upload-url"), None)
     if not up:
         die("Gemini 上傳：拿不到 upload URL", 3)
     with path.open("rb") as fh:  # 檔案物件直接當 body 串流上傳（已給 Content-Length），不把整支影片讀進記憶體
-        body, _ = gemini_req("POST", up, fh, {"X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize", "Content-Length": str(size)})
+        body, _ = gemini_req("POST", up, fh, {"X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize", "Content-Length": str(size)}, key=key)
     f = body.get("file") or {}
     name = f.get("name")
     for _ in range(120):
@@ -835,41 +859,40 @@ def gemini_upload(path: Path) -> dict:
         if f.get("state") == "FAILED":
             die("Gemini 處理檔案失敗", 3)
         time.sleep(5)
-        f, _ = gemini_req("GET", f"{GEMINI}/v1beta/{name}")
+        f, _ = gemini_req("GET", f"{GEMINI}/v1beta/{name}", key=key)
     f["mime"] = mime
     return f
 
 
-def gemini_ask(src: str, question: str, model: str, clip: tuple[str, str] | None) -> str:
+def gemini_ask(src: str, question: str, model: str, clip: tuple[str, str] | None) -> tuple[str, str]:
+    """回 (回答, 實際用的模型)。model＝auto：依當下價格頁與模型列表，免費能用的最高等先，每個模型先試遍所有金鑰（tools/gemini_pool.py）；
+    填模型代碼＝只用那個模型（仍輪替金鑰）。本機檔案上傳到 Files API，檔案屬於金鑰所在的專案，換金鑰時重傳。"""
     vid = youtube_id(src) if is_url(src) else None
-    if vid:
-        part = {"file_data": {"file_uri": canonical(src)}}
-    else:
+    path = None
+    if not vid:
         path = download(src, "video") if is_url(src) else Path(src).resolve()
         if not path.exists():
             die(f"找不到檔案：{path}")
-        f = gemini_upload(path)
-        part = {"file_data": {"file_uri": f["uri"], "mime_type": f["mime"]}}
-    if clip:
-        part["video_metadata"] = {"start_offset": f"{int(parse_time(clip[0]))}s", "end_offset": f"{int(parse_time(clip[1]))}s"}
-    body = {"contents": [{"parts": [part, {"text": question}]}]}
-    models = [model] + [m for m in CFG.get("geminiFallbackModels", []) if m != model]
-    out = None
-    for i, m in enumerate(models):
-        try:
-            out, _ = gemini_req("POST", f"{GEMINI}/v1beta/models/{m}:generateContent", json.dumps(body).encode("utf-8"), {"Content-Type": "application/json"})
-            if i:
-                warn(f"改用備用模型 {m}")
-            break
-        except GeminiError as e:
-            if e.code in (503, 500, 404, 429) and i < len(models) - 1:
-                warn(f"{m} 失敗（{e}），換下一個模型")
-                continue
-            die(str(e) + ("；等明天（太平洋時間午夜重置）或換 --model" if e.code == 429 else ""), 3)
+    uploaded: dict[str, dict] = {}
+
+    def build(m: str, key: str, out_lim: int) -> dict:
+        if vid:
+            part = {"file_data": {"file_uri": canonical(src)}}
+        else:
+            if key not in uploaded:
+                uploaded[key] = gemini_upload(path, key)
+            f = uploaded[key]
+            part = {"file_data": {"file_uri": f["uri"], "mime_type": f["mime"]}}
+        if clip:
+            part["video_metadata"] = {"start_offset": f"{int(parse_time(clip[0]))}s", "end_offset": f"{int(parse_time(clip[1]))}s"}
+        return {"contents": [{"parts": [part, {"text": question}]}]}
+
+    pool = gemini_pool.Pool(keys=KEYS.get("gemini") or [], log=warn)
     try:
-        return "".join(p.get("text", "") for p in out["candidates"][0]["content"]["parts"])
-    except (KeyError, IndexError, TypeError):
-        die("Gemini 沒有回答內容：" + json.dumps(out, ensure_ascii=False)[:400], 3)
+        text, used, _lab = pool.generate(build, profile="best", models=None if model in ("", "auto") else [model])
+    except gemini_pool.Exhausted as e:
+        raise GeminiError(429, str(e)) from None
+    return text, used
 
 
 # ---------- 子命令 ----------
@@ -890,8 +913,9 @@ def cmd_setup(_a) -> int:
         rows.append(("faster-whisper", True, f"{faster_whisper.__version__}（沒字幕時的語音辨識，模型 {CFG['whisperModel']}）"))
     else:
         rows.append(("faster-whisper", None, "未裝：沒字幕的影片無法轉逐字稿（py -3 -m pip install faster-whisper）"))
-    rows.append(("金鑰 youtube", bool(KEYS.get("youtube")), "有（stats／comments／search --api 可用）" if KEYS.get("youtube") else "無（選用；stats／comments 不可用）"))
-    rows.append(("金鑰 gemini", bool(KEYS.get("gemini")), "有（ask 可用）" if KEYS.get("gemini") else "無（選用；ask 不可用）"))
+    ny, ng = len(KEYS.get("youtube") or []), len(KEYS.get("gemini") or [])
+    rows.append(("金鑰 youtube", bool(ny), f"{ny} 把（stats／comments／search --api 可用；配額用完換下一把）" if ny else "無（選用；stats／comments 不可用）"))
+    rows.append(("金鑰 gemini", bool(ng), f"{ng} 把（ask 可用；模型與金鑰輪替見 gemini_pool.py status）" if ng else "無（選用；ask 不可用）"))
     rows.append(("快取", True, str(cache_root())))
     for name, ok, msg in rows:
         print(f"{'✅' if ok else ('⚠️' if ok is None else '❌')} {name}：{msg}")
@@ -1035,10 +1059,10 @@ def cmd_ask(a) -> int:
     clip = tuple(a.clip) if a.clip else None
     src = str(capture_live(a.src, a.live)) if a.live else a.src
     try:
-        ans = gemini_ask(src, a.question, a.model, clip)
+        ans, used = gemini_ask(src, a.question, a.model, clip)
     except GeminiError as e:
         die(str(e), 3)
-    print(f"〔以下是 Gemini（{a.model}）看影片後的回答，不是 Claude 親眼所見；關鍵事實請對回逐字稿或截圖〕")
+    print(f"〔以下是 Gemini（{used}）看影片後的回答，不是 Claude 親眼所見；關鍵事實請對回逐字稿或截圖〕")
     print(ans)
     return 0
 
@@ -1184,7 +1208,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("ask", help="Gemini 真的看影片（需 gemini 金鑰）")
     p.add_argument("src")
     p.add_argument("question")
-    p.add_argument("--model", default=CFG["geminiModel"])
+    p.add_argument("--model", default=CFG["geminiModel"], help="auto（預設）＝免費能用的最高等模型先；填代碼＝只用那個模型")
     p.add_argument("--clip", nargs=2, metavar=("開始", "結束"), help="只看這段，例如 --clip 1:20 3:00")
     p.add_argument("--live", type=int, metavar="秒", help="直播：先錄 N 秒再給 Gemini 看")
     p.set_defaults(fn=cmd_ask)

@@ -14,7 +14,8 @@
 web 子命令（改本機偏好；偏好存 <CLAUDE_HOME>/claude-dev-system/config/local.json，不進 repo）：
   聯網來源已啟用時立即套用；未啟用時只帶 --key／--env／--key-mode／--usage-guard 只存偏好、不會順便啟用；
   不帶參數、或帶 --enable／--disable 才會啟用（--usage-guard 一律立即同步 settings.json 的 hook）
-  --key 名稱=值     存金鑰（tavily、exa、cwa、youtube、gemini…）   --enable／--disable 名稱   開關某個 MCP
+  --key 名稱=值     存金鑰（tavily、exa、cwa、youtube、gemini…）；同一名稱給多次＝存多把，依序輪替   --enable／--disable 名稱   開關某個 MCP
+  --add-key 名稱=值  在這個名稱再加一把（不動原有的）   --del-key 名稱=序號  刪掉第幾把（從 1 算；--show 列把數）
   --env 鍵=值       覆寫 env 值                   --off  關閉聯網來源並移除   --show  只顯示不套用
   --key-mode 名稱=fallback|always|free   fallback（預設）：免金鑰版與 <名稱>-key 金鑰版並存、規則先用免金鑰；always：只用金鑰版；free：只用免金鑰版（金鑰留著不用，少一個伺服器省 token）
   --usage-guard on|off              開關用量守門 hook（立即同步 settings.json；off：移除且之後 update 也不註冊；規則仍在；加 --show 時只存偏好）
@@ -61,6 +62,8 @@ def main(argv=None) -> int:
     ap.add_argument("--with-video", action="store_true")
     ap.add_argument("--with-devtools", action="store_true")
     ap.add_argument("--key", action="append", default=[], metavar="名稱=值")
+    ap.add_argument("--add-key", action="append", default=[], metavar="名稱=值")
+    ap.add_argument("--del-key", action="append", default=[], metavar="名稱=序號")
     ap.add_argument("--enable", action="append", default=[], metavar="MCP名稱")
     ap.add_argument("--disable", action="append", default=[], metavar="MCP名稱")
     ap.add_argument("--env", action="append", default=[], metavar="鍵=值")
@@ -104,7 +107,7 @@ def main(argv=None) -> int:
         elif a.cmd == "web" and a.language is not None:
             code, log = commands.set_language(lay, a.language)
         elif a.cmd == "web":
-            code, log = commands.web_config(lay, keys=a.key, enable=a.enable, disable=a.disable, env=a.env, off=a.off, show=a.show,
+            code, log = commands.web_config(lay, keys=a.key, add_keys=a.add_key, del_keys=a.del_key, enable=a.enable, disable=a.disable, env=a.env, off=a.off, show=a.show,
                                             key_mode=a.key_mode, usage_guard=a.usage_guard, transport=a.web_transport)
         elif a.cmd == "video":
             code, log = commands.video_config(lay, a.python, off=a.off, show=a.show)

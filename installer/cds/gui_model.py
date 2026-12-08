@@ -668,8 +668,8 @@ def read_state(lay: Layout, repo: Path = REPO, env=env_status, importer=video.de
                          "tools": spec.get("tools") or [], "note": spec.get("note", "")}
     keys = {}
     for name, (label, kind, note, url) in KEY_INFO.items():
-        val = (local.get("keys") or {}).get(name) or ""
-        keys[name] = {"label": label, "kind": kind, "note": note, "url": url, "present": bool(val), "value": val,  # value 只給畫面輸入框用，不可寫進紀錄
+        vals = web.keys_of(local, name)  # 0.48.0：每個名稱可存多把，依序輪替
+        keys[name] = {"label": label, "kind": kind, "note": note, "url": url, "present": bool(vals), "values": vals,  # values 只給畫面輸入框用，不可寫進紀錄
                       "mode": web.key_mode(local, name) if kind == "search" else None,
                       "account": str((local.get("keyNotes") or {}).get(name) or "")}  # 使用者自填：這把金鑰是哪個帳號申請的
     vcfg = {}
@@ -807,7 +807,7 @@ class Form:
     env: dict = field(default_factory=dict)            # KEY -> str
     video_enabled: bool = False
     devtools_enabled: bool = False
-    keys: dict = field(default_factory=dict)           # name -> None（不變）| ""（清掉）| "值"
+    keys: dict = field(default_factory=dict)           # name -> None（不變）| [值, …] 完整清單（[]＝清掉；0.48.0 起可多把）
     key_modes: dict = field(default_factory=dict)      # name -> fallback|always
     key_notes: dict = field(default_factory=dict)      # name -> None（不變）| "帳號備註"（""＝清除）
     thresholds: dict = field(default_factory=lambda: dict(DEFAULT_THRESHOLDS))
@@ -917,11 +917,16 @@ def diff(state: dict, form: Form) -> list[Change]:
     for n, v in form.keys.items():
         if v is None:
             continue
-        had = state["keys"][n]["present"]
-        if v == "" and had:
-            ch.append(Change("keys", f"清除金鑰 {state['keys'][n]['label']}"))
-        elif v:
-            ch.append(Change("keys", f"{'更新' if had else '新增'}金鑰 {state['keys'][n]['label']}"))
+        new, old = web.key_list(v), state["keys"][n].get("values") or []
+        if new == old:
+            continue
+        lab = state["keys"][n]["label"]
+        if not new:
+            ch.append(Change("keys", f"清除金鑰 {lab}（{len(old)} 把）"))
+        elif not old:
+            ch.append(Change("keys", f"新增金鑰 {lab}" + (f"（{len(new)} 把）" if len(new) > 1 else "")))
+        else:
+            ch.append(Change("keys", f"更新金鑰 {lab}（{len(old)} 把 → {len(new)} 把）" if len(new) != len(old) else f"更新金鑰 {lab}"))
     for n, m in form.key_modes.items():
         if state["keys"].get(n, {}).get("mode") and m != state["keys"][n]["mode"]:
             ch.append(Change("keys", f"{state['keys'][n]['label']} 金鑰模式 → {dict(fallback='免費優先', always='一律用金鑰', free='只用免金鑰').get(m, m)}"))
@@ -978,7 +983,10 @@ def apply_form(lay: Layout, python: str, state: dict, form: Form, log, repo: Pat
             log(web.mask(ln, _local(lay)))
         worst = max(worst, code if code in (1, 2) else 0)
 
-    keys = [f"{n}={v}" for n, v in form.keys.items() if v is not None]
+    # 每個有改的名稱把完整清單傳下去（同名多次＝多把；空清單傳「名稱=」＝清除）
+    keys = [f"{n}={v}" for n, vals in form.keys.items()
+            if vals is not None and web.key_list(vals) != (state["keys"].get(n, {}).get("values") or [])
+            for v in (web.key_list(vals) or [""])]
     enable = [n for n, on in form.servers.items() if on and not state["web"]["servers"][n]["wanted"]]
     disable = [n for n, on in form.servers.items() if not on and state["web"]["servers"][n]["wanted"]]
     env_args = [f"{k}={v}" for k, v in form.env.items() if str(v).strip() not in ("", str(state["web"]["env_defaults"].get(k, "")))]
@@ -1102,8 +1110,7 @@ def _local_strict(lay: Layout) -> dict:
 
 def _prewrite_local(lay, keys, enable, disable, env_args, env_reset, modes):
     local = _local_strict(lay)
-    for kv in keys:
-        web.set_key_arg(local, kv)
+    web.set_key_args(local, keys)
     for kv in env_args:
         web.set_env_arg(local, kv)
     for k in env_reset:
@@ -1372,11 +1379,11 @@ def export_profile(state: dict, form: Form, include_keys: bool = False, current_
          "key_notes": {n: (form.key_notes.get(n) if form.key_notes.get(n) is not None else k.get("account", "")) for n, k in state["keys"].items()
                        if (form.key_notes.get(n) if form.key_notes.get(n) is not None else k.get("account", ""))}}
     if include_keys:
-        keys = dict(current_keys or {})
+        keys = {n: web.key_list(v) for n, v in (current_keys or {}).items()}
         for n, v in form.keys.items():  # 表單裡尚未套用的新值優先
             if v is not None:
-                keys[n] = v
-        d["keys"] = {n: v for n, v in keys.items() if v}
+                keys[n] = web.key_list(v)
+        d["keys"] = {n: (v[0] if len(v) == 1 else v) for n, v in keys.items() if v}  # 一把存字串（舊版設定檔格式），多把存清單
         d["_warning"] = "此檔含金鑰明文，請勿分享或放進 repo"
     return d
 
@@ -1478,8 +1485,8 @@ def import_profile(form: Form, data: dict) -> Form:
         f.key_modes.update({n: v for n, v in km.items() if n in KEY_INFO and v in web.KEY_MODES})
     if isinstance(data.get("keys"), dict):
         for n, v in data["keys"].items():
-            if n in KEY_INFO and isinstance(v, str) and v:
-                f.keys[n] = v
+            if n in KEY_INFO and web.key_list(v):  # 字串（舊版）或清單（0.48.0 多把）
+                f.keys[n] = web.key_list(v)
     if isinstance(data.get("key_notes"), dict):
         for n, v in data["key_notes"].items():
             if n in KEY_INFO and isinstance(v, str):

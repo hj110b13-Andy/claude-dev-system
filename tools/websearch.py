@@ -20,7 +20,8 @@
   共用：--max N（印出的最多字數；預設 search 10000、其他 8000）、--grep "詞1|詞2"（只印全文中含這些詞的段落）；完整結果一律存檔並印路徑
   search 會把 JSON 結果整理成每筆「標題、網址、摘錄」（每筆最多 800 字），確保每一筆都看得到
 免費優先：search／fetch 依 SEARCH_ORDER／FETCH_ORDER，每家先用免金鑰版，回限流／額度用完（HTTP 429／402／5xx，或內容含
-daily／monthly_cap_reached、rate limit 等）就改用同一家的 `-key` 版，再不行換下一家。結束碼：0 成功、2 用法錯誤、3 全部失敗。
+daily／monthly_cap_reached、rate limit 等）就改用同一家的 `-key` 版（第 1 把金鑰）、`-key2`、`-key3`…（0.48.0：同一家可存多把），
+同一家全部不能用才換下一家。結束碼：0 成功、2 用法錯誤、3 全部失敗。
 """
 from __future__ import annotations
 
@@ -190,11 +191,22 @@ def fetch_args(svc: str, url: str, objective: str | None):
     }[svc]
 
 
+def variants(reg: dict, svc: str) -> list[str]:
+    """同一家的試用順序：免金鑰版 <svc> → 金鑰版 <svc>-key（第 1 把）→ <svc>-key2、-key3…（依序號）。只列 reg 裡有的。"""
+    extra = sorted((int(m.group(1)), n) for n in reg if (m := re.fullmatch(re.escape(svc) + r"-key(\d+)", n)))
+    return [n for n in (svc, svc + "-key") if n in reg] + [n for _, n in extra]
+
+
+def base_of(name: str) -> str:
+    """exa-key2 → exa；exa-key → exa；exa → exa。"""
+    return re.sub(r"-key\d*$", "", name)
+
+
 def run_chain(reg: dict, order: list, build, log=print):
-    """依序試每家：免金鑰版 → 同家 -key 版（限流時）→ 下一家。回 (伺服器名稱, 文字)；全部失敗丟 CallError。"""
+    """依序試每家：免金鑰版 → 同家金鑰版第 1、2…把（限流時）→ 下一家。回 (伺服器名稱, 文字)；全部失敗丟 CallError。"""
     tried = []
     for svc in order:
-        for name in (svc, svc + "-key"):
+        for name in variants(reg, svc):
             spec = reg.get(name)
             if not spec:
                 continue
@@ -207,22 +219,29 @@ def run_chain(reg: dict, order: list, build, log=print):
                 continue
             except CallError as e:
                 tried.append(f"{name}：{e}")
+                if name != svc:  # 金鑰版出錯（例如這把金鑰失效 401）：同一家還有下一把就接著試
+                    log(f"〔{name} 失敗：{e}，改用下一把金鑰或下一家〕")
+                    continue
                 log(f"〔{name} 失敗：{e}，改用下一家〕")
-                break  # 非限流錯誤：同家金鑰版大概也一樣，直接換下一家
+                break  # 免金鑰版的非限流錯誤（連不上、參數錯）：同家金鑰版大概也一樣，直接換下一家
     raise CallError("全部失敗：" + "；".join(tried) if tried else "沒有可用的伺服器（先跑 install.py web 啟用聯網來源）")
 
 
 def call_with_fallback(reg: dict, name: str, tool: str, args: dict, log=print):
-    """`call` 也免費優先（0.31.1）：指定免金鑰版而它限流／額度用完時，自動改用同一家的 `-key` 版；指定 `-key` 就只用它。
+    """`call` 也免費優先（0.31.1）：指定免金鑰版而它限流／額度用完時，自動改用同一家的金鑰版第 1、2…把；
+    指定 `-key`／`-keyN` 就從那一把開始往後試（0.48.0）。
     使用者 2026-11-25：「腳本可用也是一樣先用免金鑰，不能用免金鑰才改用金鑰版嗎?」——原本 call 沒有這個切換。"""
-    try:
-        return name, call_tool(reg[name], tool, args)
-    except LimitError as e:
-        key = name + "-key"
-        if name.endswith("-key") or key not in reg:
-            raise
-        log(f"〔{name} 限流或額度用完（{e}），改用 {key}〕")
-        return key, call_tool(reg[key], tool, args)
+    names = variants(reg, base_of(name))
+    names = names[names.index(name):] if name in names else [name]
+    last = None
+    for i, n in enumerate(names):
+        try:
+            return n, call_tool(reg[n], tool, args)
+        except LimitError as e:
+            last = e
+            if i + 1 < len(names):
+                log(f"〔{n} 限流或額度用完（{e}），改用 {names[i + 1]}〕")
+    raise last if last else CallError("沒有可用的伺服器")
 
 
 def out_dir(home: Path | None = None) -> Path:
@@ -363,7 +382,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="用到才呼叫的搜尋／抓頁（MCP over HTTP）")
     ap.add_argument("cmd", choices=["servers", "tools", "search", "fetch", "call"])
     ap.add_argument("args", nargs="*")
-    ap.add_argument("--via", help="只用這一家（例如 exa、exa-key）")
+    ap.add_argument("--via", help="只用這一家（例如 exa；exa-key／exa-key2 ＝從那把金鑰開始）")
     ap.add_argument("--n", type=int, default=5, help="search：結果數")
     ap.add_argument("--objective", help="fetch：要在頁面裡找什麼（parallel 會依此摘錄）")
     ap.add_argument("--max", type=int, help="最多印出幾個字（預設 search 10000、其他 8000；完整結果一律存檔）")
@@ -375,7 +394,7 @@ def main(argv=None) -> int:
         return 2
     if a.cmd == "servers":
         for n, s in sorted(reg.items()):
-            print(f"{n}{'（金鑰版）' if n.endswith('-key') else ''}")
+            print(f"{n}{'（金鑰版）' if n != base_of(n) else ''}")
         return 0
     try:
         if a.cmd == "tools":
@@ -404,13 +423,15 @@ def main(argv=None) -> int:
             return 2
         q = " ".join(a.args)
         order = SEARCH_ORDER if a.cmd == "search" else FETCH_ORDER
-        if a.via:  # 指定一家：「exa」＝免金鑰、限流時換 exa-key；「exa-key」＝只用金鑰版
-            base = a.via[:-4] if a.via.endswith("-key") else a.via
+        if a.via:  # 指定一家：「exa」＝免金鑰、限流時換 exa-key、exa-key2…；「exa-key2」＝從第 2 把金鑰開始往後
+            base = base_of(a.via)
             if base not in order or a.via not in reg:
-                print(f"--via 只能是 {'、'.join(order)}（或加 -key）而且要已啟用；目前可用：{'、'.join(sorted(reg))}")
+                print(f"--via 只能是 {'、'.join(order)}（或加 -key、-key2…）而且要已啟用；目前可用：{'、'.join(sorted(reg))}")
                 return 2
             order = [base]
-            reg = {k: v for k, v in reg.items() if k == a.via or (not a.via.endswith("-key") and k == base + "-key")}
+            vs = variants(reg, base)
+            keep = set(vs[vs.index(a.via):])
+            reg = {k: v for k, v in reg.items() if k in keep}
         build = (lambda s: search_args(s, q, a.n)) if a.cmd == "search" else (lambda s: fetch_args(s, q, a.objective))
         name, text = run_chain(reg, order, build)
         save_and_print(a.cmd, name, text, a.max, grep=a.grep)
