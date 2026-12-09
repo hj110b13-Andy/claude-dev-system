@@ -151,6 +151,8 @@ urllib.request.urlopen(url, context=ctx)
    - 專案原本只讀單一金鑰的，下次動到那段程式時一併改成多把。
 4. **測試額度（20%）**：只要是測試（驗證功能、試 API、跑評測、示範），先設 `CDS_KEY_TEST=1`。本系統工具（gemini_pool、websearch、video）會記每個服務每把金鑰（Gemini 每個模型）用了幾次，超過額度的 20% 就不用那一把；`py -3 ~/.claude/claude-dev-system/tools/keypool.py status` 看各服務把數、冷卻與本期測試用量。額度數字在 `keypool.QUOTAS`（附來源），Gemini 撞到當日上限時會從 429 的 `quotaValue` 學到真實上限；不知道額度的服務每天只給測 1 次。自己用 curl／瀏覽器試 API 也算測試：先看 status 的本期用量，自己控制在 20% 內。設定視窗的「測試」按鈕每按一次用 1 次額度。
    - **專案的測試也算，而且本機與正式站合計 20%**（0.54.0；使用者 2026-12-09：「測試本機加正式站最多只能占用個模型額度的20%」）：部署到雲端的服務自己看不到本機帳本，做法是測試請求帶標記（例如 header `x-key-test`，內容是已用到 20% 的「服務|金鑰指紋|模型」清單，用 `keypool.TestBudget.blocked_all()` 產生），服務端跳過這些金鑰×模型、並回報每次實際用了哪個服務哪把金鑰（指紋＝sha256 前 12 碼，`keypool.fingerprint`）哪個模型，測試腳本用 `TestBudget(服務).spend_fp(指紋, 模型)` 記進同一本帳。所有有額度的服務都要記，不只 LLM。參考 AI-Search-Fetch 的 `src/api/keyTest.ts`＋`scripts/keytest.py`。
+   - **送出就算一次**（0.54.2）：不論結果（成功、429、5xx、逾時或連線中斷都算），本系統工具都在送出前記；逾時的請求多半已到對方伺服器。先用金鑰換 token 再查資料的服務（例如 TDX 的 OAuth），用 token 的請求也要算在原金鑰上。
+   - **額度數字會過期，是長期問題**：Gemini 一般文字模型的免費額度官方只在 AI Studio 帳號頁（aistudio.google.com/rate-limit）顯示，沒有公開、可自動抓的來源，`keypool.QUOTAS` 是某天抄下來的；撞到當日上限時會從 429 的 `quotaValue` 自動學到真實數字並改用它。其他服務的額度改了也一樣，看到額度相關的錯誤就回頭更新 `QUOTAS`（附查證日期與來源）。
 
 ## 3. 即時數值開放 API（免金鑰、免費）
 
