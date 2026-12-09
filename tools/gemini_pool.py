@@ -4,7 +4,8 @@
 使用者需求（2026-12-08）：「gemini 都優先使用適合使用且免費版能用的最高等模型，若額度用完不能用就直接換試下一把金鑰，
 直到每把金鑰的最高等模型都用完再用下一等模型，以此類推」「各家模型可能隨時都會更新，所以要用成會去看當下的實際狀況」。
 
-順序：模型（高→低）在外圈、金鑰在內圈：
+順序：模型（高→低）在外圈、金鑰在內圈（0.54.0 起「高→低」以 LMArena 事實正確性為準，見 model_quality.py；
+抓不到排行榜時退回下面的價格排序）：
   最高等模型 × 金鑰1 → 金鑰2 → … → 次一等模型 × 金鑰1 → …
 
 「當下實際狀況」從三個地方來，都不寫死：
@@ -36,6 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import keypool  # noqa: E402
+import model_quality  # noqa: E402
 
 API = "https://generativelanguage.googleapis.com/v1beta"
 PRICING_URL = "https://aistudio.google.com/docs/pricing"
@@ -43,6 +45,7 @@ DEPRECATIONS_URL = "https://aistudio.google.com/docs/deprecations"
 MODELS_TTL = 6 * 3600      # 自己定的：模型列表一天最多變幾次，6 小時夠新
 PRICING_TTL = 7 * 86400    # 自己定的：價格頁很少改；看到新模型會提早重抓
 PRICING_RETRY = 86400      # 新模型觸發的提早重抓，一天最多一次
+RETIRING = 30 * 86400      # 自己定的緩衝期：停用日在 30 天內的模型排最後（0.54.0；舊預覽版常比較貴，只看價格會先用快停用的）
 DAY = 86400
 
 # 不是「一般文字理解／生成」的模型（語音、即時、生圖、影片生成、音樂、嵌入、代理、機器人…）：任何用途都不選
@@ -269,7 +272,8 @@ class Catalog:
             free, sc = self.score(m["name"], prices, known_major)
             if free is False:
                 continue  # 免費層不能用
-            rows.append(({**m, "score": sc, "free": free, "est": m["name"] not in prices}, (-sc, tuple(-x for x in version_of(m["name"])), is_preview(m["name"]), m["name"])))
+            retiring = dep.get(m["name"], float("inf")) - self.now() <= RETIRING  # 30 天內就停用：還能用，但排最後
+            rows.append(({**m, "score": sc, "free": free, "est": m["name"] not in prices}, (retiring, -sc, tuple(-x for x in version_of(m["name"])), is_preview(m["name"]), m["name"])))
         rows.sort(key=lambda r: r[1])
         out = [r[0] for r in rows]
         if profile == "bulk":
@@ -318,8 +322,10 @@ class Pool:
     """build(model, key, max_output) → generateContent 的 body。generate() 依「模型高→低 × 金鑰 1→N」試，回 (文字, 模型, 金鑰標籤)。"""
 
     def __init__(self, keys: list[str] | None = None, home: Path | None = None, log=print, http_get=None, http_post=None,
-                 sleep=time.sleep, now=time.time):
+                 sleep=time.sleep, now=time.time, quality=None):
         self.keys = keys if keys is not None else keypool.load_keys("gemini", "GEMINI_API_KEY", home)
+        # 跨廠商品質分數（model_quality，LMArena 事實正確性）：同一用途內照它排；測試（有給 http_get）不自動連網
+        self.quality = quality if quality is not None else (model_quality.Quality(home, now=now, log=log) if http_get is None else None)
         self.log = log
         self.cat = Catalog(home, http_get, now, log)
         self.cd = keypool.Cooldown("gemini", home, now)
@@ -349,7 +355,7 @@ class Pool:
         else:
             prices = self.cat.pricing(need={m["name"] for m in Catalog.text_models(list(allm.values()))})
             ranked = self.cat.rank(list(allm.values()), prices, profile, need_tokens)
-            order = [m["name"] for m in ranked]
+            order = self._by_quality([m["name"] for m in ranked], profile)
             limits = {m["name"]: m for m in ranked}
         plan = []
         for n in order:
@@ -358,6 +364,20 @@ class Pool:
                 plan.append((n, ks))
         self._limits = limits
         return plan
+
+    def _by_quality(self, order: list[str], profile: str) -> list[str]:
+        """同一用途內照事實正確性排（0.54.0；使用者：「不同家的每個模型你也要去看哪個回答品質最好、最精準」）。
+        bulk 仍是 lite 家族在前（每天次數多），各自照分數排。分數表抓不到就維持價格排序。"""
+        if self.quality is None:
+            return order
+        try:
+            self.quality.table()
+        except Exception:  # noqa: BLE001
+            return order
+        if profile == "bulk":
+            lite = [n for n in order if family_of(n).endswith("lite")]
+            return self.quality.sort(lite) + self.quality.sort([n for n in order if n not in lite])
+        return self.quality.sort(order)
 
     def generate(self, build, profile: str = "best", need_tokens: int = 0, models: list[str] | None = None,
                  timeout: int = 600, max_wait: float = 90.0) -> tuple[str, str, str]:

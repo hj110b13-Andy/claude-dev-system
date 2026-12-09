@@ -188,6 +188,13 @@ QUOTAS: dict[str, list[tuple[str, int, str]]] = {
     "youtube": [("*", 100, "day")],         # 每天 10,000 單位，一次 search 100 單位 → 以 100 次計（最保守）
     "cwa": [("*", 20000, "day")], "moenv": [("*", 5000, "day")], "openaq": [("*", 2000, "hour")],
     "tdx_id": [("*", 4500, "month")],
+    # 0.54.0（AI-Search-Fetch 測試額度擴到所有服務時補）：
+    # Groq 免費方案 openai/gpt-oss-120b、gpt-oss-20b、qwen/qwen3.8-27b 都是每天 1K 次（console.groq.com/docs/rate-limits，2026-12-09 查）
+    "groq": [("*", 1000, "day")],
+    # SerpApi 免費方案每月 250 次（serpapi.com/pricing，2026-12-09 查）
+    "serpapi": [("*", 250, "month")],
+    # OpenRouter 免費模型每天 50 次（沒買過點數時；AI-Search-Fetch config/providers.json 記載，官方 limits 頁的數字 2026-12-09 抓不到）
+    "openrouter": [("*", 50, "day")],
 }
 
 
@@ -254,6 +261,37 @@ class TestBudget:
 
     def allow(self, key: str, model: str = "*") -> bool:
         return self.used(key, model) < self.cap(model)[0]
+
+    # ---- 以指紋操作（0.54.0）：部署到雲端的專案只回報金鑰指紋，測試腳本用這幾個方法記進同一本帳 ----
+
+    def _id_fp(self, fp: str, model: str) -> str:
+        return f"{self.service}|{fp}|{model}|{_period_id(self.cap(model)[1], self.now())}"
+
+    def used_fp(self, fp: str, model: str = "*") -> int:
+        return int((self._load().get("used") or {}).get(self._id_fp(fp, model), 0))
+
+    def spend_fp(self, fp: str, model: str = "*") -> None:
+        d = self._load()
+        used = d.setdefault("used", {})
+        cur = {_period_id(p, self.now()) for p in ("day", "month", "hour")}
+        d["used"] = used = {k: v for k, v in used.items() if k.rsplit("|", 1)[-1] in cur}
+        i = self._id_fp(fp, model)
+        used[i] = int(used.get(i, 0)) + 1
+        self._save(d)
+
+    @staticmethod
+    def blocked_all(home: Path | None = None, now=time.time) -> list[str]:
+        """帳本裡本期已用到上限的「服務|指紋|模型」（所有服務；給專案的測試請求當擋單）。"""
+        tb0 = TestBudget("_", home, now)
+        out = []
+        for k, n in (tb0._load().get("used") or {}).items():
+            parts = k.split("|")
+            if len(parts) != 4:
+                continue
+            tb = TestBudget(parts[0], home, now)
+            if k == tb._id_fp(parts[1], parts[2]) and int(n) >= tb.cap(parts[2])[0]:
+                out.append("|".join(parts[:3]))
+        return sorted(out)
 
     def spend(self, key: str, model: str = "*") -> None:
         d = self._load()

@@ -19,7 +19,7 @@
 - **重型工作記憶體閘門**：回測、全套測試、build、影片轉逐字稿用 `py -3 ~/.claude/claude-dev-system/tools/resgate.py run --desc "<工作>" -- <指令>`，agent／背景任務完成時先 `resgate.py next`（細則 `core-detail.md`）。
 - **改規則前先查證**：宣告做不到或放寬規則前先實測；改全域系統改 claude-dev-system repo 再 `update`，不直接改 `~/.claude/claude-dev-system/` 安裝副本。
 - **上網查資料**：回答會寫到年份、數字、人名、事件、法條、版本號、相容性／參數事實就必查（有把握也查），先確認前提。用 `py -3 ~/.claude/claude-dev-system/tools/websearch.py search "…"`／`fetch <網址>`（2 次沒有換 `--via exa`；被截斷先 `--grep`）；數字旁附「（[來源](網址)）」；含年份／數字／建議的句子送出前交 `answer-check.py --excerpt`，通過才送、不補段。用法、格式、即時 API、在地事實：Grep `web-quick.md`。
-- **金鑰**：用到 `local.json` 的金鑰（本機或專案程式）、或要測試有額度的 API 前，先讀 `web-sources.md` 2d（輪替順序、Gemini 模型、測試設 `CDS_KEY_TEST=1` 最多用 20%）。
+- **金鑰**：用到 `local.json` 的金鑰（本機或專案程式）、或要測試有額度的 API 前，先讀 `web-sources.md` 2d（輪替順序、依用途選模型且各家照事實正確性一起比、測試設 `CDS_KEY_TEST=1` 最多用 20%、專案測試本機＋正式站合計）。
 - **影片**：一律 `video.py`，第一次前先讀 `web-quick.md` C 段；不可憑標題或摘要猜內容。
 - **背景任務巡檢**：派出背景任務後照【背景任務巡檢（hook）】做。
 - **教使用者操作任何網站或軟體前**：先開到那個畫面截圖核對，做法讀 `web-quick.md` D 段。
