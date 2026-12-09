@@ -12,6 +12,7 @@ import importlib
 import json
 import shutil
 import subprocess
+import sys
 
 from .fsio import read_json
 from .paths import Layout
@@ -137,7 +138,9 @@ def verify_rows(lay: Layout, rec: dict, importer=default_importer, cmd=default_c
         return [(OK, "開發工具：未啟用（選用；`install.py devtools` 或 `update --with-devtools` 可開：markitdown＋LSP 外掛）")]
     cfg = config(lay)
     rows: list[tuple[str, str]] = []
-    for mod, name in (cfg.get("imports") or {}).items():
+    imports = dict(cfg.get("imports") or {})
+    imports.update((cfg.get("platformImports") or {}).get(sys.platform) or {})  # 0.53.0：pywin32 只在 Windows 檢查
+    for mod, name in imports.items():
         v = importer(mod)
         rows.append((OK, f"開發工具 {name} {v}".rstrip()) if v is not None else (BAD, f"開發工具 {name} 未安裝（重跑 `install.py devtools`）"))
     have = installed_plugins(cmd) if which("claude") else set()

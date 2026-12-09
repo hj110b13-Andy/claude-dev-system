@@ -384,3 +384,11 @@
 - 0.50.0（2026-12-08，使用者：「把金鑰和操作電腦那兩條縮短，然後你再看看現在的各項功能說明或規則能不能在需要用的的時候再讀，像搜尋工具那樣，不影響功能的同時又能省token」）：core.md 只留觸發句、細節指向 web-quick.md／web-sources.md／core-detail.md／新檔 rules/windows.md；上網查資料只壓縮措辭（每次查證都用，整段搬走反而更耗）。實測全域 CLAUDE.md 3,613→2,603 token。精簡前全文存 core-archive.md，progress-diff 舊 74 句全找得到。commit 2f481a7、tag v0.50.0、Release 附件 2 個已確認；全套 682 通過；update＋verify 通過。前一題的分析（0.32 後哪些會耗 token）：固定成本仍低於 0.32.0；主要動態成本是送出前檢查（是否放寬由使用者決定，未改）。
 - 0.51.0（2026-12-08，使用者：「可以把每一版改了甚麼都加在視窗上，用成點開一個按鈕後顯示出來嗎?」→ 更正「不用每一版，用長像你剛剛那樣整理的那種內容就好」「一樣版本、類型、內容就好」）：設定視窗頂端「功能總覽」按鈕，次視窗顯示 `docs/whats-new.md` 的「版本／類型／內容」表（人工白話摘要、相近版本合併，16 列）。之後每次改 VERSION 都要在表最上面加一列並改標題版本（repo CLAUDE.md 已寫、`test_gui_model.WhatsNew` 會擋）。commit 2579f75、tag v0.51.0；全套 686 通過（skipped=4）；update＋verify 通過；視窗實際開啟、點按鈕、捲到底截圖檢查過。Release 附件 2 個（exe、.sha256）已確認（GitHub API；這台 PATH 沒有 gh）。已知取捨：Tk 只在空白斷行，內容欄改用不斷行空白後數字偶爾會從中間斷行（如「3,613」）。
 - 0.52.0（2026-12-08，使用者：「上下滾動還是怪怪的，就不能用得像網頁一樣順暢嗎?」）：根因是整頁同一框架、Tk 每捲一次移動全部 396 個元件（37 ms／幀）。改成 SectionStack（卡片畫在畫布上、內容分段，金鑰區每種一段＋align_columns 對齊）＋SmoothScroll（網頁式先快後慢動畫、依時間換算）。實測捲一幀約 17 ms、滾 3 格 17 幀約 300 ms（約 52fps）；剩下的時間是 Tk 重畫看得到的元件，沒辦法再省。Release 附件 2 個已確認（GitHub API）；全套 692 通過；update＋verify 通過；頂端、金鑰區、底部截圖外觀與原本相同。量測腳本在本場 scratchpad（frame_cost.py、frame_pos.py、scale*.py），重開機可能被清。注意：量測要等背景執行緒結束（開窗的狀態偵測會搶 GIL，數字偏高約 20%）。
+
+### 2026-12-09 看圖與處理圖：tools/imgkit.py＋skill cds-image（0.53.0，細節見 CHANGELOG）
+
+- 使用者原話：「我想要把這個專案看懂圖與處理圖片等圖片相關的技能及經驗加到……全域優化系統專案裡……但不是指包含進貨檢驗整理這部分，而是通用的任何圖片都可以」；「skill 名稱用 cds-image」可以；進貨單 SOP「不用動」；「Pillow 等套件併進「開發工具」勾選項」可以；Word、PowerPoint 檢查指令「要」。
+- 來源：`Andy/4_進貨單` 照片瑕疵 Quality Report 專案（SOP 在該資料夾 `進貨單品管報告製作SOP.md`），只取通用做法。
+- 狀態（2026-12-09）：程式、skill、測試、文件完成；全套 709 通過（skipped=4）；本機 update＋verify 全部通過（pillow 13.0.0、openpyxl 3.1.5、pywin32、skill cds-image）。實測：同一組座標 annotate 與原手寫腳本 14 張逐像素相同；Word／PowerPoint 實建檔測 images 與 render。
+- 獨立驗證 agent（sonnet／medium）回報 3 中 5 低問題，main 核對後全部修正（中文字型、xlsx 絕對座標／跨格圖、文字範圍誤判空白、友善錯誤訊息、compress 覆蓋原檔、grid 超出、透明 PNG、stderr 編碼）並各加測試；SKILL.md 補佔位符、輸出位置、置中只有 Excel。修後全套 716 通過（skipped=4）、update＋verify 通過。
+- 下一步：commit、tag v0.53.0、確認 Release 附件 2 個。

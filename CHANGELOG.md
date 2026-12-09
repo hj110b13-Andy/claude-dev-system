@@ -2,6 +2,17 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.53.0（2026-12-09）
+
+使用者：「我想要把這個專案看懂圖與處理圖片等圖片相關的技能及經驗加到……全域優化系統專案裡，讓之後任何電腦安裝該專案的exe都能夠運用這看懂圖與如何處理圖片的技能與經驗，但不是指包含進貨檢驗整理這部分，而是通用的任何圖片都可以」；確認「skill 名稱用 cds-image」可以、進貨單 SOP「不用動」、「Pillow 等套件併進「開發工具」勾選項」可以、「Word、PowerPoint 的檢查指令要不要一起加？要」。
+
+- 新 skill `cds-image`：從照片瑕疵標註報告（2026-11～12，同類錯誤曾來回十幾輪）整理出的通用做法，不含任何領域內容——看懂圖（不目測縮圖座標、正方形網格、驗證圖、EXIF 轉正、小字旋轉、先拼版掃一輪並把對照存檔、分正常與異常、判斷猶豫一次就請使用者指認、先比 MD5 再懷疑自己）、標註（box／view／focus 三種座標、畫框檢查清單、先縮圖再畫線、拼圖）、放進 Office 並檢查、照片改名前備份。
+- 新工具 `tools/imgkit.py`：`info`、`sheet`、`grid`（原圖絕對像素網格）、`crop`（驗證圖，可讀 annotate 規格）、`annotate`（JSON 規格產加框廣角＋特寫，多張拼一張）、`compress`、`images`（xlsx／docx／pptx 內嵌圖片的位置、超出儲存格／版面／投影片、置中、MD5 比對本地圖；有問題結束碼 1）、`render`（Windows：Excel 範圍用 CopyPicture、Word 轉 PDF 再轉頁面圖、PowerPoint 匯出投影片）。docx／pptx 直接解析 zip，不需要 python-docx。
+- 實測：用這次報告的同一組座標，`annotate` 產出的 14 張圖與原本手寫腳本逐像素相同；`xlsx-images` 對到報告裡 14 張圖的儲存格與 MD5；用 Word／PowerPoint 實際建檔，刻意放大或移出範圍的圖都被抓到，`render` 三種都匯出成功。踩到並修正：Office COM 用相對路徑匯出會失敗（改成絕對路徑）。
+- 開發工具（`config/devtools.json`）加 `pillow`、`openpyxl`、`pywin32; sys_platform == 'win32'`；verify 新增 `platformImports`，pywin32 只在 Windows 檢查。已啟用開發工具的機器下次 `update` 會自動補裝（每次 update 都用完整清單重跑 pip）。
+- 獨立驗證（另派 agent 實跑每個指令，含透明 PNG、CMYK、灰階、細長圖、中文檔名、三種 Office 檔）抓到並修正：sheet／crop 標籤的中文檔名變方塊（字型清單沒有中文字型，改成先找微軟正黑體／Noto Sans TC／蘋方／Noto CJK）；xlsx 用絕對座標放的圖被靜默略過、跨儲存格的圖用圖檔原始尺寸判斷是否超出（改成列出並提醒、改用起訖儲存格換算）；Excel 匯出只有文字的範圍被誤判成空白（改成 3 色以下才算，重試 5→3 次）；座標超出圖片、規格缺欄位、檔案不存在、頁碼格式錯、Office 執行失敗都改成一行中文訊息（原本是 Python 例外）；compress 輸出到原資料夾會覆蓋原檔（改加 _c）；grid 範圍超出圖片時往內移並提醒；透明 PNG 改貼白底；錯誤訊息導向檔案時改 UTF-8。SKILL.md 補上 JSON 佔位符說明、預設輸出位置、置中檢查只有 Excel。
+- 測試：`tests/test_imgkit.py` 24 項（留白公式、線寬下限、往框內畫、正方形網格、儲存格置中、拼圖尺寸、EXIF、框超出 view 要報錯、docx／pptx／xlsx 超出判斷與 MD5、跨儲存格與絕對座標的圖、中文字型優先、透明貼白底、文字範圍不算空白、不覆蓋原檔、中文錯誤訊息、grid 往內移、pywin32 只在 Windows 檢查）。
+
 ## 0.52.0（2026-12-08）
 
 使用者：「上下滾動還是怪怪的，就不能用得像網頁一樣順暢嗎?」（0.49.0 已改過一次捲動）

@@ -4,12 +4,22 @@
   "packages": [
     "markitdown[pdf,docx,xlsx,pptx]",
     "pymupdf",
-    "markdown"
+    "markdown",
+    "pillow",
+    "openpyxl",
+    "pywin32; sys_platform == 'win32'"
   ],
   "imports": {
     "markitdown": "markitdown",
     "pymupdf": "pymupdf",
-    "markdown": "markdown"
+    "markdown": "markdown",
+    "PIL": "pillow",
+    "openpyxl": "openpyxl"
+  },
+  "platformImports": {
+    "win32": {
+      "win32com": "pywin32"
+    }
   },
   "marketplace": {
     "name": "claude-plugins-official",
@@ -35,5 +45,6 @@
       ]
     }
   ],
-  "_doctrans": "pymupdf、markdown 給 tools/doctrans.py（規格書翻譯：圖片擷取與換字、排版成 PDF）用，0.43.2 加入"
+  "_doctrans": "pymupdf、markdown 給 tools/doctrans.py（規格書翻譯：圖片擷取與換字、排版成 PDF）用，0.43.2 加入",
+  "_imgkit": "pillow、openpyxl、pywin32 給 tools/imgkit.py（skill cds-image：看圖定位、標註、壓縮、檢查 Office 檔內嵌圖片、用 Office 匯出畫面）用，0.53.0 加入。pywin32 只在 Windows 裝（pip 環境標記），verify 只在 platformImports 符合的平台檢查。"
 }

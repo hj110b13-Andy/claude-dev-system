@@ -66,7 +66,7 @@ TOOL_DESC = {  # 其他功能說明
     "task_check": "有背景任務時每 N 分鐘用 CronCreate 醒來檢查，全部結束就刪排程",
     "project_auto": "第一次進一個專案：沒有 CLAUDE.md 就自動立規矩（cds-project-init），沒有盤點索引就自動盤點（cds-project-audit），達門檻只問一次要不要分階段重整（cds-modularize）；小腳本資料夾不做",
     "video": "video.py：搜影片、字幕／語音辨識逐字稿、場景截圖、直播錄一段、觀看數留言、Gemini 看畫面、最高畫質下載",
-    "devtools": "markitdown：本機把 PDF／Word／Excel／PPT 轉 Markdown 再讀（省 token）；官方 LSP 外掛（Python、TypeScript）：改檔後立刻看到型別錯誤、依符號找定義，固定 token 約 0",
+    "devtools": "markitdown：本機把 PDF／Word／Excel／PPT 轉 Markdown 再讀（省 token）；Pillow、openpyxl、pywin32：看圖定位、畫框標註、檢查 Office 檔裡的圖（imgkit）；官方 LSP 外掛（Python、TypeScript）：改檔後立刻看到型別錯誤、依符號找定義，固定 token 約 0",
     "chrome": "Claude in Chrome：實際開網頁看、操作需登入網站、測自己的網站、教你操作前先核對畫面",
 }
 CHROME_EXT_ID = "fcoeoabgfenejglbffodgkkbkcdhcgfn"
@@ -964,7 +964,7 @@ def diff(state: dict, form: Form) -> list[Change]:
     if form.video_enabled != state["video"]["enabled"]:
         ch.append(Change("video", "啟用影片來源（pip 裝 yt-dlp 等）" if form.video_enabled else "關閉影片來源（取消登記，不解除安裝套件）"))
     if form.devtools_enabled != (state.get("devtools") or {}).get("enabled", False):
-        ch.append(Change("devtools", "啟用開發工具（pip 裝 markitdown；npm 補語言伺服器、裝 LSP 外掛）" if form.devtools_enabled
+        ch.append(Change("devtools", "啟用開發工具（pip 裝 markitdown、Pillow 等；npm 補語言伺服器、裝 LSP 外掛）" if form.devtools_enabled
                          else "關閉開發工具（取消登記，不解除安裝）"))
     for n, v in form.keys.items():
         if v is None:
