@@ -391,4 +391,4 @@
 - 來源：`Andy/4_進貨單` 照片瑕疵 Quality Report 專案（SOP 在該資料夾 `進貨單品管報告製作SOP.md`），只取通用做法。
 - 狀態（2026-12-09）：程式、skill、測試、文件完成；全套 709 通過（skipped=4）；本機 update＋verify 全部通過（pillow 13.0.0、openpyxl 3.1.5、pywin32、skill cds-image）。實測：同一組座標 annotate 與原手寫腳本 14 張逐像素相同；Word／PowerPoint 實建檔測 images 與 render。
 - 獨立驗證 agent（sonnet／medium）回報 3 中 5 低問題，main 核對後全部修正（中文字型、xlsx 絕對座標／跨格圖、文字範圍誤判空白、友善錯誤訊息、compress 覆蓋原檔、grid 超出、透明 PNG、stderr 編碼）並各加測試；SKILL.md 補佔位符、輸出位置、置中只有 Excel。修後全套 716 通過（skipped=4）、update＋verify 通過。
-- 下一步：commit、tag v0.53.0、確認 Release 附件 2 個。
+- 完成（2026-12-09）：commit 0413de4、tag v0.53.0 已推；Release 附件 2 個（claude-dev-system-settings.exe、.sha256）已確認（GitHub API）。
