@@ -49,6 +49,14 @@ class Table(unittest.TestCase):
         self.assertEqual(self.q.of("gemini-3.1-flash-lite"), 1429)
         self.assertIsNone(self.q.of("openrouter/free"))
 
+    def test_both_boards_averaged(self):
+        self.assertEqual(self.q.of("openai/gpt-oss-120b"), 1379.5)
+        fact = [row("Gemini 3.5 Flash (High)", 1478, 3), row("Gemini 3.7 Flash (High)", 1476, 4), row("Gemini 3.6 Flash (High)", 1472, 4), row("Gemini 3.8 Flash (High)", 1469, 3), row("x-anchor", 1400, 0)]
+        text = [row("Gemini 3.8 Flash (High)", 1501, 4), row("Gemini 3.7 Flash (High)", 1489, 5), row("Gemini 3.5 Flash (High)", 1483, 4), row("Gemini 3.6 Flash (High)", 1479, 4), row("x-anchor", 1400, 0)]
+        q = quality_with(mq.build(fact, text, [], 0))
+        self.assertEqual(q.sort(["gemini-3.5-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.8-flash"]),
+                         ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.6-flash"])
+
     def test_text_only_models_calibrated_by_median_offset(self):
         self.assertEqual(self.q.of("openai/gpt-oss-20b"), 1282 + 20)
 
@@ -60,6 +68,10 @@ class Table(unittest.TestCase):
         self.assertEqual(self.q.sort(["openai/gpt-oss-120b", "openrouter/free", "gemini-3.5-flash-lite", "zzz"]),
                          ["openrouter/free", "gemini-3.5-flash-lite", "openai/gpt-oss-120b", "zzz"])
         self.assertEqual(self.q.sort(["gemini-5-flash", "gemini-4-hydrogen", "gemini-3.5-flash-lite"])[0], "gemini-5-flash")
+
+    def test_gemma_is_last_resort(self):
+        self.assertEqual(self.q.sort(["gemma-4-31b-it", "gemini-3.1-flash-lite", "openai/gpt-oss-120b"]),
+                         ["gemini-3.1-flash-lite", "openai/gpt-oss-120b", "gemma-4-31b-it"])
 
     def test_no_table_keeps_order(self):
         self.assertEqual(quality_with({}).sort(["b", "a"]), ["b", "a"])
@@ -96,7 +108,7 @@ class PoolOrdering(unittest.TestCase):
         q.table = lambda force=False: q.data
         p = gp.Pool(keys=["K"], home=Path(tempfile.mkdtemp()), log=lambda s: None, http_get=lambda u, h: "{}", quality=q)
         self.assertEqual(p._by_quality(["gemini-3.8-flash", "gemini-3.5-flash", "gemini-4-hydrogen"], "best"),
-                         ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-3.8-flash"])
+                         ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-3.8-flash"])  # 這份假資料只有事實正確性榜
         self.assertEqual(p._by_quality(["gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"], "bulk"),
                          ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-hydrogen"])
 

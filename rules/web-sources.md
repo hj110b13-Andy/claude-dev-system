@@ -139,7 +139,9 @@ urllib.request.urlopen(url, context=ctx)
 2. **Gemini**：模型高→低在外圈、金鑰在內圈；能用哪些模型依當下模型列表、官方價格頁與停用頁，不寫死（`tools/gemini_pool.py`）。30 天內就要停用的排最後。當日額度用完的「金鑰×模型」冷卻到太平洋時間午夜。額度以 Google 專案計算，同專案的多把金鑰共用額度。
 2a. **依用途選模型、各家一起比**（0.54.0；使用者 2026-12-09：「各項功能都要用適合的模型，然後優先使用該類型模型的最高等，全部金鑰都沒了再換次等，以此類推」「不同家的每個模型你也要去看哪個回答品質最好、最精準，全部一起比較」）：
    - 先把每項功能分類型：寫答案／查核／整理（品質優先）、大量步驟（每日額度大的）、極短步驟（速度優先，例如只回幾百 token 的判斷）、看圖、朗讀（只排語音模型）。
-   - 同類型裡「最高等」以 LMArena 事實正確性排行榜為準（`tools/model_quality.py`；HF 資料集 `lmarena-ai/leaderboard-dataset` 的 `text_factuality`，CC-BY-4.0、不用金鑰），各家（Gemini、Groq、OpenRouter、Workers AI…）放在一起比，取信賴區間下緣；看圖用 `vision`。價格只在拿不到排行榜時當備援，不可拿來跨廠商比。
+   - 同類型裡能力最好的先用：**這個模型的每一把金鑰都用完（額度用完或無效）才換次一等的模型，次一等的每把也用完才再往下，以此類推**；全部模型都不能用才換別家或備援。
+   - 「能力好」以 LMArena 排行榜為準（`tools/model_quality.py`；HF 資料集 `lmarena-ai/leaderboard-dataset`，CC-BY-4.0、不用金鑰）：`text_factuality`（事實正確性）與 `text`（整體品質）兩榜平均（0.54.1；只看事實正確性時 3.5 Flash 會排在 3.8 前面，但兩者事實正確性只差 9 分、信賴區間重疊，整體品質 3.8 卻明確領先 18 分），各家（Gemini、Groq、OpenRouter、Workers AI…）放在一起比，取信賴區間下緣；看圖用 `vision`。價格只在拿不到排行榜時當備援，不可拿來跨廠商比。
+   - 分數高但不適合這類工作的不往前排：Gemini API 上的 Gemma 只當最後備援（2026-12-09 實測 gemma-4-31b-it 一次 46 秒、把推理過程寫進輸出、沒照 JSON 格式回）。新加入的模型先實測一次速度與格式再信分數。
    - 排行榜還沒列的新模型留在原本順序裡下一個有分數模型的前面（新一代照樣先試）。
    - 品質優先的工作若用 Gemini，思考等級設 high（排行榜分數是 High 版本），輸出上限要加思考預留量（官方：`max_output_tokens` 含思考 token）；最高等模型比較慢，競速（同時開下一個模型）至少等 15 秒，否則每次多花一個高等模型的額度。
    - 實作參考：Python 用 `model_quality.Quality().sort(...)`；TypeScript 見 AI-Search-Fetch 的 `src/router/modelQuality.ts`（同一套規則、同一份測試資料）。

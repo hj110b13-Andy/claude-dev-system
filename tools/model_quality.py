@@ -6,7 +6,8 @@
 
 資料：LMArena 排行榜（Hugging Face 資料集 lmarena-ai/leaderboard-dataset，CC-BY-4.0，不用金鑰），
 經 datasets-server 的 filter API 取「latest」分割、category＝overall 的列。快取一天（state/model-quality.json）。
-- 文字：text_factuality（事實正確性）為準；只有 text（整體偏好）分數的模型，用兩邊都有的模型算分差中位數換算過來。
+- 文字：text_factuality（事實正確性）與 text（整體品質）兩榜平均（0.54.1）；text 先用兩邊都有的模型算分差中位數換算到事實正確性的尺度。
+  只上了一榜的模型用那一榜的分數。
 - 看圖：vision；沒有看圖分數的用文字分數換算（同樣用分差中位數）。
 - 分數取信賴區間下緣（rating_lower，票數少的不會一時衝前面）；同一模型多個思考等級版本取最高。
 - 排序：分數高→低；沒有分數的（排行榜還沒列的新模型）留在原本順序裡「排在它後面的第一個有分數模型」的前面，
@@ -36,6 +37,9 @@ PAGE = 100
 MAX_PAGES = 8
 TTL = 86400  # 自己定的：排行榜大約每週更新，一天抓一次夠新
 CONFIGS = ("text_factuality", "text", "vision")
+# 只當最後備援、不照分數往前排（0.54.1）：Gemini API 上的 Gemma（開放權重）。2026-12-09 實測 gemma-4-31b-it 分數與 3.5 Flash-Lite
+# 幾乎一樣，但一次要 46 秒、把推理過程寫進輸出、沒照 JSON 格式回；gemini_pool 原本也把它列為「最後的備援」
+LAST_RESORT = re.compile(r"^gemma-")
 
 
 def norm_model(name: str) -> str:
@@ -98,9 +102,12 @@ def build(fact: list[dict], text: list[dict], vision: list[dict], now: float) ->
     """三個子集 → 分數表（純函式，有測試）。算分差只用正式名，寬鬆名只用來查詢（否則同一模型會被算兩次）。"""
     f, t = _best(fact), _best(text)
     off = _median([f[k] - t[k] for k in f if k in t])
-    merged = dict(f)
-    for k, v in t.items():
-        merged.setdefault(k, v + off)
+    # 兩榜都有的取平均（0.54.1）：只看事實正確性時 3.5 Flash 排在 3.8 前面，但兩者事實正確性只差 9 分、信賴區間重疊，
+    # 整體品質 3.8 卻明確領先 18 分；使用者要的是「回答品質最好、最精準」兩者
+    merged = {}
+    for k in set(f) | set(t):
+        a, b = f.get(k), (t[k] + off if k in t else None)
+        merged[k] = (a + b) / 2 if a is not None and b is not None else (a if a is not None else b)
     v = _best(vision)
     voff = _median([v[k] - merged[k] for k in v if k in merged])
     vis = dict(v)
@@ -198,7 +205,9 @@ class Quality:
                 continue
             nxt = next((v for v in raw[i + 1:] if v is not None), None)
             eff.append(float("-inf") if nxt is None else nxt + 0.001)
-        return [x for _, _, x in sorted(((-e, i, x) for i, (e, x) in enumerate(zip(eff, items))), key=lambda r: (r[0], r[1]))]
+        last = [bool(LAST_RESORT.match(norm_model(key(x)))) for x in items]
+        order = sorted(range(len(items)), key=lambda i: (last[i], -eff[i], i))
+        return [items[i] for i in order]
 
 
 def main(argv=None) -> int:
@@ -214,7 +223,7 @@ def main(argv=None) -> int:
     elif argv[:1] == ["status"]:
         argv = argv[1:]
     d = q.table()
-    print(f"LMArena 事實正確性（排行榜 {d.get('date') or '未取得'}；資料 CC-BY-4.0，lmarena.ai）")
+    print(f"LMArena 事實正確性＋整體品質兩榜平均（排行榜 {d.get('date') or '未取得'}；資料 CC-BY-4.0，lmarena.ai）")
     if argv:
         for m in argv:
             s, v = q.of(m), q.of(m, "vision")
