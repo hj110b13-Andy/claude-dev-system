@@ -392,3 +392,10 @@
 - 狀態（2026-12-09）：程式、skill、測試、文件完成；全套 709 通過（skipped=4）；本機 update＋verify 全部通過（pillow 13.0.0、openpyxl 3.1.5、pywin32、skill cds-image）。實測：同一組座標 annotate 與原手寫腳本 14 張逐像素相同；Word／PowerPoint 實建檔測 images 與 render。
 - 獨立驗證 agent（sonnet／medium）回報 3 中 5 低問題，main 核對後全部修正（中文字型、xlsx 絕對座標／跨格圖、文字範圍誤判空白、友善錯誤訊息、compress 覆蓋原檔、grid 超出、透明 PNG、stderr 編碼）並各加測試；SKILL.md 補佔位符、輸出位置、置中只有 Excel。修後全套 716 通過（skipped=4）、update＋verify 通過。
 - 完成（2026-12-09）：commit 0413de4、tag v0.53.0 已推；Release 附件 2 個（claude-dev-system-settings.exe、.sha256）已確認（GitHub API）。
+
+## v0.54.0：各家模型照事實正確性一起比、專案測試額度本機＋正式站合計（2026-12-09）
+
+- 使用者原話（AI-Search-Fetch 對話）：「各項功能都要用適合的模型，然後優先使用該類型模型的最高等，全部金鑰都沒了再換次等」「測試本機加正式站最多只能占用個模型額度的20%」「不同家的每個模型你也要去看哪個回答品質最好、最精準，全部一起比較。還沒做的也做，全域系統也要補」。
+- 內容：`tools/model_quality.py`（LMArena text_factuality）、gemini_pool 照它排＋30 天內停用排最後、keypool 補 groq／serpapi／openrouter 額度與 `spend_fp`／`used_fp`／`blocked_all`、規則 2d／2a。
+- 驗證：同一份假資料 Python 版與 AI-Search-Fetch 的 TypeScript 版逐項相同（交叉驗證）；全套 727 通過；本機 update＋verify 全部通過；實跑 `model_quality.py status` 與 `gemini_pool.py status`，best 順序變成 hydrogen → 3.5 Flash → 3.7 → 3.6 → 3.8。
+- 完成（2026-12-09）：commit 07195ae、tag v0.54.0 已推；Release 附件 2 個（claude-dev-system-settings.exe、.sha256）已確認（GitHub API；這台 Bash 沒有 gh 指令）。
