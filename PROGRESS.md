@@ -399,3 +399,4 @@
 - 內容：`tools/model_quality.py`（LMArena text_factuality）、gemini_pool 照它排＋30 天內停用排最後、keypool 補 groq／serpapi／openrouter 額度與 `spend_fp`／`used_fp`／`blocked_all`、規則 2d／2a。
 - 驗證：同一份假資料 Python 版與 AI-Search-Fetch 的 TypeScript 版逐項相同（交叉驗證）；全套 727 通過；本機 update＋verify 全部通過；實跑 `model_quality.py status` 與 `gemini_pool.py status`，best 順序變成 hydrogen → 3.5 Flash → 3.7 → 3.6 → 3.8。
 - 完成（2026-12-09）：commit 07195ae、tag v0.54.0 已推；Release 附件 2 個（claude-dev-system-settings.exe、.sha256）已確認（GitHub API；這台 Bash 沒有 gh 指令）。
+- v0.54.1（同日）：使用者「3.5 Flash → 3.7 → 3.6 → 3.8，這樣排怎麼感覺是倒過來的?」→ 文字分數改兩榜平均、Gemma 最後備援、規則 2a 寫明「每把金鑰用完才換次一等」。commit 49d29a2、tag v0.54.1；Release 附件 2 個已確認（GitHub API）。
