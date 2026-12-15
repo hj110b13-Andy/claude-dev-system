@@ -53,6 +53,14 @@ def deferred_path():
     return os.path.join(claude_home(), "state", "deferred-jobs.json")
 
 
+def canonical_cwd(cwd=None):
+    """子程序用的工作目錄：Windows 轉成系統標準寫法（磁碟代號大寫）。0.54.4（2026-12-15 Stock-web）：工作目錄是小寫 `c:\\` 時
+    vitest 把 @vitest/runner 載成兩份，整批測試「Cannot read properties of undefined (reading 'config')」，大寫 `C:\\` 一定通過
+    （vitest-dev/vitest#10812、#11011；Claude Code 重設工作目錄用的是小寫）。其他平台原樣。"""
+    d = cwd or os.getcwd()
+    return os.path.realpath(d) if os.name == "nt" else d
+
+
 def load_cfg(cwd=None):
     """resourceGate：全域 dispatch-config.json → 專案 .claude/dispatch-config.json（cwd 往上找）覆蓋。"""
     cfg = dict(DEFAULTS)
@@ -424,7 +432,7 @@ def main(argv=None) -> int:
         if exe:
             cmd = [exe] + cmd[1:]
         try:
-            return subprocess.call(cmd)
+            return subprocess.call(cmd, cwd=canonical_cwd())
         except OSError as e:
             print(f"指令無法啟動：{e}", file=sys.stderr)
             return 127

@@ -2,6 +2,12 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.54.4（2026-12-15）
+
+Stock-web 一整天 vitest 間歇性整批失敗（「Cannot read properties of undefined (reading 'config')」，失敗的檔與數量每次不同，連單獨跑也會失敗）。查到 vitest 官方 issue #10812／#11011：Windows 上工作目錄的磁碟代號是小寫（`c:\`）時 `@vitest/runner` 被載成兩份，一定失敗；大寫（`C:\`）一定通過。本機實測同兩個測試檔：`c:` 2 failed、`C:` 2 passed。Claude Code 重設工作目錄用的是小寫。
+
+- resgate `run`：子程序工作目錄先轉成系統標準寫法（`canonical_cwd`，Windows 用 `os.path.realpath`，磁碟代號大寫）。測試 `test_resgate_cwd.py`。
+
 ## 0.54.3（2026-12-15）
 
 Stock-web 使用者：「claude-dev-system的部分你也直接改好。」——全域 `project-scan.py --check` 在 Stock-web 誤報「改過 2,163 個檔」，專案自己的 `scripts/ops/projectScan.ts --check` 只有 2 個：兩支共用 `.claude/project-scan.json`，專案版雜湊前把 CRLF 統一成 LF（Windows 本機與雲端簽出一致），全域版用原始位元組。
