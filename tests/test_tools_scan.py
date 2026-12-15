@@ -628,3 +628,15 @@ class BigFileExceptions(Base):
         self.assertIn("src/big.py", probs, "原因空白不算例外")
         self.assertEqual([k["file"] for k in d["knownExceptions"]], ["tools/old.py"])
         self.assertIn("已停用的一次性工具", self.ps.render_md(d))
+
+
+class HashIgnoresLineEndings(Base):
+    """0.54.3（2026-12-15 Stock-web）：CRLF 與 LF 同內容要同雜湊，跟 Stock-web scripts/ops/projectScan.ts 一致；
+    原本用原始位元組，Windows 本機（CRLF）對 projectScan.ts 寫的索引 --check 誤報「改過 2,163 個檔」。"""
+
+    def test_crlf_and_lf_same_hash(self):
+        self.assertEqual(self.ps.content_sha256(b"a\r\nb\r\n"), self.ps.content_sha256(b"a\nb\n"))
+        self.assertNotEqual(self.ps.content_sha256(b"a\nb\n"), self.ps.content_sha256(b"a\nc\n"))
+
+    def test_lone_cr_kept(self):
+        self.assertNotEqual(self.ps.content_sha256(b"a\rb"), self.ps.content_sha256(b"ab"))

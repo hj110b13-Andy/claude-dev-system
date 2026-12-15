@@ -2,6 +2,12 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.54.3（2026-12-15）
+
+Stock-web 使用者：「claude-dev-system的部分你也直接改好。」——全域 `project-scan.py --check` 在 Stock-web 誤報「改過 2,163 個檔」，專案自己的 `scripts/ops/projectScan.ts --check` 只有 2 個：兩支共用 `.claude/project-scan.json`，專案版雜湊前把 CRLF 統一成 LF（Windows 本機與雲端簽出一致），全域版用原始位元組。
+
+- project-scan：檔案雜湊改成 CRLF 先統一成 LF（`content_sha256`；單獨的 CR 不動）。舊索引第一次 --check 會因雜湊算法不同把含 CRLF 的檔算成改過，重跑一次盤點即恢復。測試 `HashIgnoresLineEndings`。
+
 ## 0.54.2（2026-12-09）
 
 使用者：「完全逾時、沒有回應的呼叫，用量記不到。TDX 只記到換取 token 的那一次…這兩個能解決嗎?」「Gemini 每個專案每天的額度數字是之前記錄的…這個算長期問題嗎?」

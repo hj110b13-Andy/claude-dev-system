@@ -150,12 +150,15 @@ def _count_lines_bytes(data: bytes) -> int:
     return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
 
 
+def content_sha256(data: bytes) -> str:
+    """檔案內容雜湊：CRLF 先統一成 LF（0.54.3）。Windows 簽出是 CRLF、雲端／Linux 是 LF，不統一的話換電腦 --check
+    會把每個檔都算成改過；Stock-web 的 scripts/ops/projectScan.ts（共用 .claude/project-scan.json）同算法，
+    兩邊不一致時全域 --check 誤報「改過 2,163 個檔」（2026-12-15）。"""
+    return hashlib.sha256(data.replace(b"\r\n", b"\n") if b"\r" in data else data).hexdigest()
+
+
 def sha256(p: Path) -> str:
-    h = hashlib.sha256()
-    with p.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 16), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return content_sha256(p.read_bytes())
 
 
 # ---------- Python import 圖 ----------
@@ -423,7 +426,7 @@ def scan(root: Path, max_lines: int, ignore: set | None = None) -> dict:
             size = st.st_size
             if size < 50_000_000:
                 data = p.read_bytes()
-                h = hashlib.sha256(data).hexdigest()
+                h = content_sha256(data)
             else:
                 data, h = None, sha256(p)
         except OSError:
