@@ -10,6 +10,7 @@
   py -3 doctrans.py review [NNN…] [--model M]  # Gemini 逐段語意審閱，能精確對上的修正自動套用
   py -3 doctrans.py verify                     # 比對數字、單位、十六進位、暫存器、章節、識別名稱
   py -3 doctrans.py pdf                        # 排版輸出 PDF（含表格儲存格核對）
+  py -3 doctrans.py layout <PDF> [--out X]     # 保留原版面（論文用這個）：頁數、雙欄、圖表、公式都在原位；第一次先 layout --install
   py -3 doctrans.py all                        # run → figures → review → verify → pdf
 
 相依（選用）：markitdown[pdf]、pymupdf、markdown；Chrome 或 Edge。金鑰：GEMINI_API_KEY 或 local.json 的 keys.gemini（可多把，輪替與模型排序見 tools/gemini_pool.py）。
@@ -173,13 +174,15 @@ def pdf_meta(pdf: Path) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["check", "init", "plan", "run", "redo", "figures", "review", "verify", "pdf", "all"])
+    ap.add_argument("cmd", choices=["check", "init", "plan", "run", "redo", "figures", "review", "verify", "pdf", "all", "layout"])
     ap.add_argument("args", nargs="*")
     ap.add_argument("--dir", default=".")
     ap.add_argument("--model")
     ap.add_argument("--limit", type=int)
     for k in ("title", "subtitle", "doc-id", "copyright", "product"):
         ap.add_argument(f"--{k}")
+    ap.add_argument("--install", action="store_true", help="layout：安裝 BabelDOC 到獨立環境")
+    ap.add_argument("--out", help="layout：輸出 PDF 路徑")
     a = ap.parse_args(argv)
     if a.cmd == "check":
         return check_env()
@@ -188,6 +191,13 @@ def main(argv=None) -> int:
             ap.error("init 需要 PDF 路徑")
         a.pdf = a.args[0]
         return init(a)
+    if a.cmd == "layout":
+        from doctrans_lib import layout
+        if a.install:
+            return layout.install()
+        if not a.args:
+            ap.error("layout 需要 PDF 路徑")
+        return layout.run(Path(a.args[0]).resolve(), Path(a.dir).resolve(), Path(a.out).resolve() if a.out else None)
     from doctrans_lib import check, figures, makepdf, translate
     d = Doc(a.dir)
     ids = [x for x in a.args if re.fullmatch(r"\d{3}", x)]

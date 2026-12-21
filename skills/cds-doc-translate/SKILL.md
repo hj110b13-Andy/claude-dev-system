@@ -17,7 +17,7 @@ description: 使用者要把英文 PDF（規格書、datasheet、技術手冊、
 
 ## 依文件類型再讀一份（只讀符合的那份，另一份不讀）
 
-- **學術論文**（有 Abstract 與 References）→ 同資料夾 `papers.md`：雙欄擷取、論文版提示詞、圖標籤、核對時的坑。
+- **學術論文**（有 Abstract 與 References）→ 同資料夾 `papers.md`：**預設用 `layout` 保留原版面**，不走下面的重新排版流程。
 - **規格書／datasheet／手冊** → 同資料夾 `datasheets.md`：各廠牌章節、圖說、頁首頁尾格式與限制。
 
 ## 流程（在成果資料夾執行）

@@ -430,3 +430,50 @@ class TableAlign(unittest.TestCase):
         self.assertNotIn('class="c"', body[0][1][0])  # 錯誤率欄有「7.54 (7.72 ± 0.16)」→ 整欄靠左
         self.assertIn('class="c"', body[0][2][0])     # 層數欄都短 → 整欄置中
         self.assertTrue(any('class="grp"' in r[0][0] for r in rows if r))  # 分組列照舊橫跨整列
+
+
+class KeepLayout(unittest.TestCase):
+    """2026-12-21 使用者：「太多地方都變了，要改的跟原本近乎一樣」→ layout 模式（BabelDOC 放回原版面）。"""
+
+    def test_problems_catch_lost_marks_numbers_and_accept_unit_conversion(self):
+        from doctrans_lib import layout
+        src = "trained on the 1.28 million images {v1}with <style id='1'>3 </style>layers (15.3/19.6 billion FLOPs)"
+        self.assertEqual(layout.problems(src, "以 128 萬張影像{v1}訓練，<style id='1'>3</style> 層（153/196 億 FLOPs）"), [])
+        self.assertTrue(any("標記" in x for x in layout.problems(src, "以 128 萬張影像訓練，<style id='1'>3</style> 層（153/196 億）")))
+        self.assertTrue(any("少了數字" in x for x in layout.problems("error is 6.43% {v1}", "錯誤率很低 {v1}")))
+        self.assertTrue(layout.problems("deep network", "deep network"))
+
+    def test_references_stay_english(self):
+        from doctrans_lib import layout
+        self.assertTrue(layout.is_reference("{v1}Y. Bengio, P. Simard. Learning long-term dependencies. IEEE Transactions, 1994. C. Szegedy. Going deeper. In CVPR, 2015. arXiv:1409."))
+        self.assertFalse(layout.is_reference("We evaluate our method on the ImageNet 2012 classification dataset that consists of 1000 classes and compare with CVPR results."))
+
+    def test_both_request_formats(self):
+        from doctrans_lib import layout
+        batch = 'rules\n## Here is the input:\n\n[{"id": 0, "input": "Hello", "layout_label": "title"}]'
+        self.assertEqual(layout.parse_request(batch), [(0, "Hello", "title")])
+        self.assertEqual(layout.parse_request("x\nNow translate the following text:\n\nHello"), [(None, "Hello", "")])
+
+    @unittest.skipUnless(__import__("importlib").util.find_spec("pymupdf"), "需要 pymupdf")
+    def test_label_strike_does_not_eat_touching_caption(self):
+        """圖 6 的軸名和圖說幾乎貼在一起：框整個字會把圖說也刪掉（實測少 20 幾個字）。"""
+        import pymupdf
+        from doctrans_lib import layout
+        d = pymupdf.open()
+        pg = d.new_page()
+        pg.insert_text((100, 100), "iter. (1e4)", fontsize=6)
+        pg.insert_text((60, 107), "Figure 6. Training on CIFAR-10 with dashed lines", fontsize=9)
+        g = next(g for g in layout.text_groups(pg) if g["text"] == "iter. (1e4)")
+        cap = next(g for g in layout.text_groups(pg) if g["text"].startswith("Figure 6"))
+        self.assertTrue(pymupdf.Rect(g["bbox"]).intersects(pymupdf.Rect(cap["bbox"])))  # 前提：外框真的重疊
+        pg.add_redact_annot(pymupdf.Rect(layout.strike_rect(g)), fill=False)
+        pg.apply_redactions()
+        self.assertNotIn("iter", pg.get_text())
+        self.assertIn("Figure 6. Training on CIFAR-10 with dashed lines", pg.get_text())
+
+    def test_only_stray_commas_removed(self):
+        from doctrans_lib import layout
+        g = lambda t: {"rot": 0, "chars": [{"c": c} for c in t]}
+        self.assertEqual(len(layout.stray_commas([g("[16],訓練")])), 1)
+        self.assertEqual(len(layout.stray_commas([g("[41,44]")])), 0)
+        self.assertEqual(len(layout.stray_commas([g("中間[9],")])), 1)
