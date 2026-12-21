@@ -4,12 +4,14 @@
 做法：BabelDOC（AGPL-3.0，裝在獨立 venv、以獨立程序執行，不隨本系統散布）負責拆段落與放回版面；譯文由本機的假 OpenAI 伺服器供應，
 所以能沿用本系統的 Gemini 金鑰池、術語規則與檢查。流程（工作檔在 <dir>/layout/，可中斷續跑）：
   1. 錄段落 segs.json（BabelDOC 把每段送來翻時記下）→ 2. 翻譯 dict.json（逐段檢查標記、數字、用詞）→ 3. 放回版面
-  → 4. 圖表短標籤 labels.json（BabelDOC 放回時字級與位置會跑掉，改由這裡在原位替換）→ 5. 檢查（逐字比對沒有誤刪、斷行、數字）
+  → 4. 圖表短標籤 labels.json（BabelDOC 放回時字級與位置會跑掉，改由這裡在原位替換）→ 5. 檢查（逐字比對沒有誤刪、斷行、拆字、公式、引用、數字）
+  → 6. review.md 逐段英中對照：程式檢查不出譯錯，要有人（或 Claude）整份讀完，再 `layout --reviewed` 標記
 人工修正：直接改 dict.json／labels.json 再跑一次，已翻好的不會重翻。
 """
 from __future__ import annotations
 
 import collections
+import hashlib
 import json
 import os
 import re
@@ -141,6 +143,7 @@ PROMPT = """把下列英文學術論文段落（{title}）翻成台灣繁體中�
 3. 數字用阿拉伯數字照原文寫；只有 million／billion 換算成「萬／億」（1.28 million→128 萬、3.6 billion→36 億）。
 4. 文字精簡；原文黏字與行尾斷字（「thatthe」「com- pare」）自行還原。英文名詞前後少用「」與（），避免括號被排到行尾。
 5. 術語：residual＝殘差、shortcut connection＝捷徑連接、identity mapping＝恆等映射、error（分類結果）＝錯誤率、layer＝層、feature map＝特徵圖、dataset＝資料集、overfitting＝過擬合、ensemble＝集成、iteration＝迭代；模型、資料集名稱與常見縮寫保留英文。Table＝表、Fig.＝圖、Eqn.＝式、Sec.＝節；圖說與表名寫成「圖 1. …」「表 1. …」。
+6. 否定、程度與推測語氣照原文，不加重也不減輕（not overly deep＝不算太深，不是「不夠深」；every few layers＝每幾層，不是「每隔幾層」；may／should be easier 不可寫成「絕對」「一定」）。
 {ref}{fix}只輸出 JSON 物件：{{"id": "譯文", ...}}
 <要翻的段落>
 {js}
@@ -177,7 +180,7 @@ def translate(work: Path, segs: dict[str, str], title: str, ref: str, ask, round
     # 已在 dict.json 的不重翻（含人工改過的）；只有這次新翻的才檢查重試
     todo = [k for k in segs if k not in done]
     lock = threading.Lock()
-    ref = f"6. 用詞與句意以下面「已核對譯文」為準（不要帶入它多出來的說明）。\n<已核對譯文>\n{ref}\n</已核對譯文>\n" if ref else ""
+    ref = f"7. 用詞與句意以下面「已核對譯文」為準（不要帶入它多出來的說明）。\n<已核對譯文>\n{ref}\n</已核對譯文>\n" if ref else ""
     new: dict[str, str] = {}
     for rd in range(rounds):
         left = [i for i, k in enumerate(todo) if k not in new or problems(k, new[k])]
@@ -340,8 +343,28 @@ def finish(src: Path, rendered: Path, out: Path, labels: dict[str, str]) -> list
     return issues
 
 
+def split_words(lines: list[str], vocab: set[str]) -> list[str]:
+    """英文單字被拆到兩行（「I／mageNet」）：行尾＋下一行行首合起來是原文的字，而行尾那半本身不是。"""
+    out = []
+    for x, y in zip(lines, lines[1:]):
+        m, k = re.search(r"([A-Za-z]+)$", x.strip()), re.match(r"([a-z][A-Za-z]*)", y.strip())
+        if m and k and m[1] + k[1] in vocab and m[1] not in vocab:
+            out.append(f"{m[1]}／{k[1]}")
+    return out
+
+
+def lost_formulas(src: str, zh: str) -> list[str]:
+    """括號裡的公式片段與引用編號，原文有、譯文沒有：BabelDOC 曾把 F(x, {W}) 的逗號弄丟。含 3 個字母以上英文字的括號是一般文字，不比。"""
+    norm = lambda s: re.sub(r"\s+", "", s.translate(str.maketrans("（），：", "(),:")))
+    a, b = norm(src), norm(zh)
+    # 比次數不比有無：獨立公式行還有一個完整的，行內少兩個就看不出來（2026-12-22 實測漏抓）
+    pat = re.compile(r"\([^()\u4e00-\u9fff]{1,25}\)|\[\d+(?:,\d+)*\]")
+    count = lambda t: collections.Counter(f for f in pat.findall(t) if not re.search(r"[A-Za-z]{3,}", f))
+    return [f"{f}×{n}" for f, n in sorted((count(a) - count(b)).items())]
+
+
 def verify(src: Path, out: Path) -> list[str]:
-    """頁數與尺寸、原文小數是否都在、行尾落單的左括號與被拆開的數字。"""
+    """頁數與尺寸、原文小數是否都在、公式與引用、英文拆字、行尾落單的左括號。"""
     import pymupdf as pm
     a, b = pm.open(src), pm.open(out)
     issues = []
@@ -351,12 +374,51 @@ def verify(src: Path, out: Path) -> list[str]:
     miss = [n for n in sorted(set(re.findall(r"(?<![\d.])\d+\.\d+(?![\d.])", s))) if n not in z]
     if miss:
         issues.append(f"原文小數沒出現在譯文（million／billion 換算成萬／億的屬正常，其餘要查）：{miss}")
+    body = [i for i in range(len(b)) if not is_reference_page(b[i])]
+    if lost := lost_formulas("\n".join(a[i].get_text() for i in body), "\n".join(b[i].get_text() for i in body)):
+        issues.append(f"公式或引用編號比原文少（×後面是少幾處；合併引用、改寫造成的屬正常，其餘要查）：{lost}")
+    vocab = set(re.findall(r"[A-Za-z]{2,}", re.sub(r"-\n", "", s)))
+    for i in body:
+        for blk in b[i].get_text("dict")["blocks"]:
+            for w in split_words(["".join(sp["text"] for sp in ln["spans"]) for ln in blk.get("lines", [])], vocab):
+                issues.append(f"p{i + 1} 英文單字被拆成兩行：{w}（改短或改長那一句再跑一次）")
     for i, p in enumerate(b):
         ls = sorted((g for g in text_groups(p) if not g["rot"] and re.search(f"[{CJK}]", g["text"])), key=lambda g: (g["bbox"][0] > p.rect.width / 2, g["origin"][1]))
         for x, y in zip(ls, ls[1:]):
             if 0 < y["origin"][1] - x["origin"][1] < 22 and len(x["text"]) > 8 and re.search(r"[（「(]$", x["text"]):
                 issues.append(f"p{i + 1} 左括號落在行尾：…{x['text'][-14:]} ⏎ {y['text'][:10]}（改 dict.json 那一段的措辭再跑一次）")
     return issues
+
+
+# ---------- 逐段英中對照 ----------
+def _key(k: str, v: str) -> str:
+    return hashlib.sha256(f"{k}\0{v}".encode()).hexdigest()[:16]
+
+
+def write_review(work: Path, table: dict[str, str], page_text: str) -> int:
+    """把還沒核對過的段落依閱讀順序寫成 review.md，回傳段數。核對過又改了譯文的段落會重新列出來。"""
+    seen = set(_load(work / "reviewed.json"))
+    flat = re.sub(r"\W", "", page_text)
+
+    def pos(k: str) -> int:
+        i = flat.find(re.sub(r"\W", "", max(TOKEN.split(k), key=len))[:30])
+        return i if i >= 0 else len(flat)
+    left = sorted((k for k, v in table.items() if v != k and _key(k, v) not in seen), key=pos)
+    plain = lambda s: re.sub(r"</?style[^>]*>", "*", s)
+    head = "# 逐段英中對照（還沒核對的段落）\n\n整份讀完：意思、否定與程度、語氣輕重、跨欄句子接得起來、術語一致、公式標記的位置。要改就改 dict.json 再跑一次；讀完跑 `doctrans.py layout --reviewed`。\n"
+    (work / "review.md").write_text(head + "".join(f"\n[{i}] {plain(k)}\n→ {plain(table[k])}\n" for i, k in enumerate(left)), encoding="utf-8")
+    return len(left)
+
+
+def mark_reviewed(root: Path) -> int:
+    work = root / "layout"
+    table = _load(work / "dict.json")
+    if not table:
+        print(f"找不到 {work / 'dict.json'}，先跑 `doctrans.py layout <PDF>`")
+        return 2
+    _save(work / "reviewed.json", {_key(k, v): 1 for k, v in table.items() if v != k})
+    print("[版面] 已標記目前的譯文都逐段核對過；之後改過的段落會再列進 review.md")
+    return 0
 
 
 def run(pdf: Path, root: Path, out: Path | None = None) -> int:
@@ -406,5 +468,9 @@ def run(pdf: Path, root: Path, out: Path | None = None) -> int:
     issues = finish(pdf, rendered, out, labels) + verify(pdf, out)
     for x in issues:
         print("[檢查]", x)
+    with pm.open(pdf) as d:
+        n = write_review(work, table, "".join(p.get_text() for p in d))
+    if n:
+        print(f"[版面] ⚠ 還有 {n} 段沒有逐段核對意思：程式檢查不出譯錯，整份讀完 {work / 'review.md'} 才算完成（讀完跑 `doctrans.py layout --reviewed`）")
     print(f"[版面] 完成：{out}（{'沒有問題' if not issues else str(len(issues)) + ' 項要看'}；改 {work} 的 dict.json／labels.json 再跑可修正）")
     return 0

@@ -182,6 +182,7 @@ def main(argv=None) -> int:
     for k in ("title", "subtitle", "doc-id", "copyright", "product"):
         ap.add_argument(f"--{k}")
     ap.add_argument("--install", action="store_true", help="layout：安裝 BabelDOC 到獨立環境")
+    ap.add_argument("--reviewed", action="store_true", help="layout：標記目前譯文已逐段對照原文核對過")
     ap.add_argument("--out", help="layout：輸出 PDF 路徑")
     a = ap.parse_args(argv)
     if a.cmd == "check":
@@ -195,6 +196,8 @@ def main(argv=None) -> int:
         from doctrans_lib import layout
         if a.install:
             return layout.install()
+        if a.reviewed:
+            return layout.mark_reviewed(Path(a.dir).resolve())
         if not a.args:
             ap.error("layout 需要 PDF 路徑")
         return layout.run(Path(a.args[0]).resolve(), Path(a.dir).resolve(), Path(a.out).resolve() if a.out else None)

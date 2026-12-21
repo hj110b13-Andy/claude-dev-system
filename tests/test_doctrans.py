@@ -477,3 +477,30 @@ class KeepLayout(unittest.TestCase):
         self.assertEqual(len(layout.stray_commas([g("[16],訓練")])), 1)
         self.assertEqual(len(layout.stray_commas([g("[41,44]")])), 0)
         self.assertEqual(len(layout.stray_commas([g("中間[9],")])), 1)
+
+
+class LayoutReview(unittest.TestCase):
+    """2026-12-22 逐段對照才發現的問題：程式檢查全過，仍有「not overly deep」譯成「不夠深」、公式掉逗號、ImageNet 拆行。"""
+
+    def test_split_word_and_lost_formula(self):
+        from doctrans_lib import layout
+        self.assertEqual(layout.split_words(["行為。同樣與 I", "mageNet 的情況"], {"ImageNet", "ResNet"}), ["I／mageNet"])
+        self.assertEqual(layout.split_words(["我們使用 ResNet", "layers 很多"], {"ResNet", "layers"}), [])
+        self.assertEqual(layout.lost_formulas("The function F(x, {Wi}) in [21,\n50, 40] (see Fig. 2) (1)", "函數 F(x {Wi})，[21,50, 40]（見圖 2）式（1）"), ["(x,{Wi})×1"])
+        self.assertEqual(layout.lost_formulas("y = F(x, {W}) + x and F(x, {W})", "y = F(x, {W}) + x，函數 F(x {W})"), ["(x,{W})×1"])  # 比次數
+        self.assertEqual(layout.lost_formulas("F(x, {Wi}) [3]", "F(x, {Wi}) [3]"), [])
+
+    def test_review_lists_only_unreviewed_and_relists_changed(self):
+        from doctrans_lib import layout
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td) / "layout"
+            work.mkdir()
+            t = {"Second part here": "第二段", "First part here": "第一段", "ResNet": "ResNet"}
+            layout._save(work / "dict.json", t)
+            self.assertEqual(layout.write_review(work, t, "First part here ... Second part here"), 2)
+            md = (work / "review.md").read_text(encoding="utf-8")
+            self.assertLess(md.index("第一段"), md.index("第二段"))  # 依閱讀順序
+            self.assertEqual(layout.mark_reviewed(Path(td)), 0)
+            self.assertEqual(layout.write_review(work, t, ""), 0)
+            t["First part here"] = "改過的第一段"
+            self.assertEqual(layout.write_review(work, t, ""), 1)  # 改過的要重新核對
