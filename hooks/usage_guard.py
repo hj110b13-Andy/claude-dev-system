@@ -1856,8 +1856,8 @@ def source_guard(payload):
 
 
 # 0.34.0：格式類守門（查證／建議／grep）不在 Stop 退回了。Stop 時原回答已經顯示，退回只能在下面再補一段——使用者 2026-11-29：
-# 「能不能在寫出來給使用者看前就先把所有處理好，確定可以後再一次傳就好了，這樣也不用再補充甚麼的」。官方沒有能扣住整則回答的事件
-# （MessageDisplay 是邊串流邊一批一批處理、只改畫面；Stop 在回答完之後：code.claude.com/docs/en/hooks）。所以改成：寫之前先提醒（reco_prompt_msg），
+# 「能不能在寫出來給使用者看前就先把所有處理好，確定可以後再一次傳就好了，這樣也不用再補充甚麼的」。0.34.0 當時以為沒有能扣住整則回答的事件
+# （錯的，0.58.0 更正：MessageDisplay 的 displayContent 可以先不顯示、最後一批再決定，見 tools/gate.py）。這裡的格式類提醒維持：寫之前先提醒（reco_prompt_msg），
 # Stop 判出漏了就記下（defer_feedback），使用者下一則訊息時注入（deferred_feedback_msg），畫面上不多任何一段。驗證守門（測試失敗）照舊退回。
 FB_KEEP_SEC = 6 * 3600  # 自己定的：超過 6 小時沒下一則訊息就丟掉，不拿舊事提醒
 
@@ -2509,6 +2509,15 @@ def _emit(obj, event):
     _rule_hits(obj, event)
 
 
+def _gate(fn, payload):
+    """0.58.0 兩道關卡（tools/gate.py）：動手前確認、回答檢查。出錯一律放行，不卡住對話。"""
+    try:
+        return getattr(_tool_mod("gate"), fn)(payload)
+    except Exception as e:  # noqa: BLE001
+        _hook_debug("gate." + fn, {"error": repr(e)[:300]})
+        return None
+
+
 def main():
     printing = "--print" in sys.argv
     event = ""
@@ -2519,10 +2528,15 @@ def main():
             event = payload.get("hook_event_name", "")
         except Exception:
             event = ""
+    if event == "MessageDisplay":  # 0.58.0：整則回答檢查過才顯示
+        out = _gate("display", payload)
+        if out is not None:
+            _emit({"hookSpecificOutput": {"hookEventName": "MessageDisplay", **out}}, event)
+        return
     if event == "Stop":  # 查證守門：只看回覆，不查用量
         patrol_sync(payload)
-        out = verify_guard(payload)
-        if out:  # 測試失敗：退回去修程式（是工作不是補格式，照舊）
+        out = verify_guard(payload) or _gate("stop", payload)
+        if out:  # 測試失敗：退回去修程式（是工作不是補格式，照舊）；回答沒通過檢查：使用者沒看到，重寫一則
             _emit(out, event)
             return
         out = grep_guard(payload) or source_guard(payload)
@@ -2532,8 +2546,11 @@ def main():
     if event == "PreToolUse":  # 0.22.0：SubagentHandback（agent 交報告）；0.33.0：WebSearch（改走 websearch.py）
         if payload.get("tool_name") == "SubagentHandback":
             out = subagent_report_guard(payload)
-        else:
+        elif payload.get("tool_name") == "WebSearch":
             out = websearch_guard(payload)
+        else:  # 0.58.0：改檔、長時間工作、發布之前，使用者的話要逐句對到做法
+            why = _gate("pretool", payload)
+            out = why and {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}}
         if out:
             _emit(out, event)
         return
@@ -2560,6 +2577,8 @@ def main():
             if msg:
                 _emit({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": msg}}, event)
         return
+    if event == "UserPromptSubmit" and not payload.get("agent_id") and not sg_is_auto(payload.get("prompt"), payload.get("session_crons")):
+        _gate("heard", dict(payload, prompt=sg_clean_prompt(payload.get("prompt"))))  # 0.58.0：使用者每一句話都記下來，動手前要逐句對到做法
     hook_cwd = None
     if not printing:
         try:
@@ -2632,6 +2651,9 @@ def main():
         msgs.extend(m for m in extra if m)
     if event == "PostToolUse":  # 0.14.0：改安裝副本、背景任務巡檢、波及範圍、共用目錄 git
         msgs.extend(tool_reminders(payload))
+        hidden = _gate("after_tool", payload)  # 0.58.0：剛才的過程說明沒通過檢查、使用者沒看到
+        if hidden:
+            msgs.append(hidden)
         nudge = subagent_lang_nudge(payload)  # 0.23.0 agent；0.26.0 每出現一則新的就提醒（agent 最多 SUB_LANG_MAX 次）；0.39.0 主對話也查（最多 MAIN_LANG_MAX 次）
         if nudge:
             msgs.append(nudge)

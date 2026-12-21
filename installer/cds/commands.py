@@ -5,6 +5,7 @@ import copy
 import datetime as _dt
 import functools
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from . import HOOK_MARK, SKILL_MARKER_FILE
 from . import claudemd, devtools, manifest as mf, payload, settings_ops, video, web
 from .checks import claude_code_status, parse_ver, settings_error
 from .fsio import LockBusy, acquire_lock, atomic_write_bytes, read_json, release_lock, sha256_bytes, sha256_file, write_json
-from .paths import REPO, Layout, installer_fingerprint, repo_version
+from .paths import REPO, Layout, installer_fingerprint, norm, repo_version
 
 OK, BAD, WARN = "✅", "❌", "⚠️"
 
@@ -254,6 +255,20 @@ def usage_guard_enabled(lay: Layout) -> bool:
         return True
 
 
+def _vscode_wrapper(lay: Layout, python: str, setup: bool, log: list) -> None:
+    """0.58.0：VS Code 的啟動小程式（關掉逐字串流，回答檢查過才顯示）。只在裝到真正的 ~/.claude 時動 VS Code 設定；失敗只警告。"""
+    tool = lay.payload / "tools" / "gate.py"
+    if norm(lay.home) != norm(Path.home() / ".claude") or not tool.exists():
+        return
+    try:
+        r = subprocess.run([python, str(tool), "vscode-setup" if setup else "vscode-remove"], capture_output=True, timeout=60,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        msg = r.stdout.decode("utf-8", "replace").strip() or r.stderr.decode("utf-8", "replace").strip()[-200:]
+        log.append(f"{OK if r.returncode == 0 else WARN} {msg}")
+    except (OSError, subprocess.SubprocessError) as e:
+        log.append(f"{WARN} VS Code 啟動設定沒有處理：{e}")
+
+
 def _sync_settings(lay: Layout, python: str, old: dict, new: dict, log: list) -> None:
     """先清掉本工具舊條目，再加新條目；其他鍵不碰；沒有變化就不寫檔。"""
     s, existed = _read_settings(lay)
@@ -394,6 +409,7 @@ def apply(lay: Layout, python: str, repo: Path = REPO, force: bool = False, mode
     new["backups"] = _prune_backups(list(old.get("backups", [])) + [backup(lay, log, pre_install=mode == "install")], log, new["installedAt"])
     _sync_files(lay, repo, version, old, new, force, log)
     _sync_settings(lay, python, old, new, log)
+    _vscode_wrapper(lay, python, usage_guard_enabled(lay) and web.load_local(lay).get("gate") is not False, log)
     _sync_claude_md(lay, repo, version, old, new, force, log)
     _sync_web(lay, old, new, enable, runner, log)
     v_enable = bool((old.get("video") or {}).get("enabled")) if with_video is None else with_video
@@ -639,6 +655,7 @@ def uninstall(lay: Layout, force: bool = False, restore_backup: bool = False, ru
     _preflight(lay)  # IN-04：settings.json 或 CLAUDE.md 讀不懂時，MCP、hook 一個都還沒動就停（原本移到一半才丟錯）
     backup(lay, log)
     home = lay.home
+    _vscode_wrapper(lay, m.get("python") or Path(sys.executable).as_posix(), False, log)  # 先還原 VS Code 設定再刪檔，不然它會找不到啟動程式
     mcp_failed = web.remove_mcp(lay, m.get("web") or {}, runner, log)
     if lay.settings.exists():
         s = read_json(lay.settings)

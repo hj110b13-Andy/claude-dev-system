@@ -1,8 +1,8 @@
 """回答送出前的自我檢查（0.34.0）：草稿先過這支，通過才送出，送出後就不用再補一段。
 
 使用者 2026-11-29：「能不能在寫出來給使用者看前就先把所有處理好，確定可以後再一次傳就好了，這樣也不用再補充甚麼的」。
-Claude Code 沒有能扣住整則回答的 hook（Stop 在回答顯示之後；MessageDisplay 邊串流邊一批一批處理、只改畫面：
-https://code.claude.com/docs/en/hooks），所以把檢查移到回答之前：草稿寫進暫存檔 → 跑這支 → 有問題改草稿重跑 → 通過才送。
+內容有沒有查證、有沒有照使用者的話，由 tools/gate.py 扣住整則回答檢查（0.58.0；MessageDisplay：
+https://code.claude.com/docs/en/hooks）；這支管格式與來源，在回答之前跑：草稿寫進暫存檔 → 跑這支 → 有問題改草稿重跑 → 通過才送。
 
 判斷規則與 Stop 的查證／建議守門是同一套（唯一來源：hooks/usage_guard.py 的 sg_judge／sg_reco_judge），這裡不另寫。
 

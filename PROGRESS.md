@@ -406,3 +406,10 @@
 - v0.55.2（2026-12-21）：功能總覽視窗 150% 縮放截字、cds-doc-translate 拆成 SKILL／papers／datasheets 三檔用到才讀；Release 附件 2 個已確認。
 - v0.56.0（2026-12-22）：使用者「太多地方都變了，要改的跟原本近乎一樣」→ `doctrans.py layout` 保留原版面翻譯論文（BabelDOC 0.8.2 獨立環境）。驗證：全套 746 通過、本機 update＋verify 通過、He et al. 2016 實跑 45 秒（12 頁、尺寸同原文、逐字比對無誤刪）；尚未用第二篇論文實測。commit bc20637，Release 附件 2 個已用 `gh release view` 確認。
 - v0.58.0（2026-12-22，Stock-web 對話）：使用者「影片工具抓 YouTube，你在試試看，實際查證…總會有辦法解決」→ 實測家用全通；Oracle 東京、Modal 只有搜尋可用，資訊／字幕／下載被 bot check 擋。`transcript` 被擋時改用 Gemini 讀 YouTube 網址、每 30 秒一段（涵蓋 97.6%、正確 97.4%），分段存檔可續跑。Oracle 主機實跑通過；全套 752 項、GitHub tests 通過；exe 與 .sha256 已上 Release；本機 update＋verify 全部通過。**未做**：中文影片準確度、雲端 Claude 環境安裝本系統（`~/.claude` 不會帶到雲端，setup script 要使用者決定）。
+
+
+## 2026-12-22 v0.59.0 進行中：兩道關卡（原訂 0.58.0，另一場對話先用掉了）（worktree `cds-gate`、分支 `gate`；還沒安裝、還沒發布）
+- 使用者要求：「開始，照這樣做到完成並發布，並告訴我會多耗多少token及等待時間。」；中途追加「每次我說的話在給我開始前，都要去看是不是真的都照我的原話做到的了」「不要甚麼都等我問才確認，要自己去確認，有發現不符合我原句的地方就要用到符合為止，不要每次都我問才知道要再檢查，這是要自動自發的」（已進 rules/core.md 與回答檢查 C 條）。
+- 已做：`tools/gate.py`、`hooks/usage_guard.py` 接線（UserPromptSubmit／PreToolUse／PostToolUse／Stop／MessageDisplay）、`settings_ops.py`、安裝與移除時處理 VS Code 啟動小程式、`tests/test_gate.py`、核心規則、更正「沒辦法扣住回答」的舊說法。
+- 還沒做：①既有測試與文件跟上新 hook ②用真模型跑 7 項驗收 ③拿過去的正常回答測誤擋 ④VS Code 實測（空白泡泡、工具顯示、重開舊對話）⑤量 token 與秒數 ⑥全過才發 v0.58.0（含 exe）⑦回報使用者，沒過的也要講。
+- 注意：主資料夾有別的對話沒提交的 `config/video.json`、`tools/video.py`、`tests/test_video_blocked.py`，不可碰、不可提交。檢查只用 Claude，不用 Gemini。不可動期末報告、譯本、實驗。

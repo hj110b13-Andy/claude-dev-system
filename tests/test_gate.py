@@ -1,0 +1,262 @@
+"""0.58.0 兩道關卡（tools/gate.py）：動手前確認、回答檢查、VS Code 啟動小程式。模型一律用假的，不連網。"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import gate  # noqa: E402
+
+PAPER = ("4.2. CIFAR-10 and Analysis We use a weight decay of 0.0001 and momentum of 0.9. The network inputs are 32×32 images, with the per-pixel mean subtracted. "
+         "These models are trained with a mini-batch size of 128 on two GPUs. End.")
+OK = {"ok": True, "problems": []}
+BAD = {"ok": False, "problems": [{"type": "B", "quote": "VS Code 不支援", "why": "沒查過"}]}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        td = tempfile.TemporaryDirectory(dir=ROOT.parent)  # 不放在系統暫存：暫存資料夾裡的檔不擋
+        self.addCleanup(td.cleanup)
+        self.d = Path(td.name)
+        for k, v in {"STATE": self.d / "state", "LOCAL": self.d / "local.json"}.items():
+            p = mock.patch.object(gate, k, v)
+            p.start()
+            self.addCleanup(p.stop)
+        e = mock.patch.dict(os.environ)
+        e.start()
+        self.addCleanup(e.stop)
+        os.environ.pop("CDS_GATE_OFF", None)
+        self.model(OK)
+
+    def model(self, *answers):
+        seq = list(answers)
+        p = mock.patch.object(gate, "ask_model", side_effect=lambda *a: seq.pop(0) if len(seq) > 1 else seq[0])
+        self.asked = p.start()
+        self.addCleanup(p.stop)
+
+    def tool(self, name="Edit", sid="s", **inp):
+        return gate.pretool({"session_id": sid, "tool_name": name, "tool_input": inp, "cwd": str(self.d)})
+
+
+class Confirm(Base):
+    def paper(self):
+        (self.d / "paper.txt").write_text(PAPER, encoding="utf-8")
+        (self.d / "trainer.py").write_text("wd = 1e-4  # weight_decay=0.0001 momentum=0.9\nmean = per_pixel_mean(x)\nbatch = 128\n", encoding="utf-8")
+        gate.record_prompt("s", "照論文重現。除了硬體與未公開的框架准許你不同，其他都要相同。")
+        self.plan = {"items": [{"u": ["1.1", "1.2"], "do": "逐句對照 4.2 節後訓練", "status": "same"}], "files": ["trainer.py"], "long": True,
+                     "sources": [{"file": "paper.txt", "from": "We use a weight", "to": "two GPUs.", "rows": [
+                         {"s": 1, "status": "same", "at": "trainer.py:1", "code": "momentum=0.9"},
+                         {"s": 2, "status": "same", "at": "trainer.py:2", "code": "per_pixel_mean(x)"},
+                         {"s": 3, "status": "allowed", "allow": "除了硬體與未公開的框架准許你不同", "note": "一張顯示卡"}]}],
+                     "trial": {"cmd": "python trainer.py --epochs 1", "evidence": "Epoch 0 loss 2.31"}}
+
+    def test_every_sentence_must_be_confirmed_before_edit(self):
+        gate.record_prompt("s", "改標題。順便把日期刪掉！")
+        why = self.tool(file_path=str(self.d / "a.py"))
+        self.assertIn("改標題", why)
+        self.assertIn("順便把日期刪掉", why)
+        bad = gate.confirm({"items": [{"u": ["1.1"], "do": "改第一頁標題", "status": "same"}], "files": ["a.py"]}, "s", str(self.d))
+        self.assertTrue(any("順便把日期刪掉" in b for b in bad))
+        self.assertEqual(gate.confirm({"items": [{"u": ["1.1", "1.2"], "do": "改標題並刪日期", "status": "same"}], "files": ["a.py"]}, "s", str(self.d)), [])
+        self.assertIsNone(self.tool(file_path=str(self.d / "a.py")))
+
+    def test_new_words_void_confirmation_and_files_are_limited(self):
+        gate.record_prompt("s", "改標題")
+        gate.confirm({"items": [{"u": ["1.1"], "do": "改標題", "status": "same"}], "files": ["a.py"]}, "s", str(self.d))
+        self.assertIn("不在這次確認過", self.tool(file_path=str(self.d / "b.py")))
+        gate.record_prompt("s", "字也要放大")
+        self.assertIn("字也要放大", self.tool(file_path=str(self.d / "a.py")))
+
+    def test_long_job_blocked_when_preprocessing_differs(self):
+        self.paper()
+        self.plan["sources"][0]["rows"][1] = {"s": 2, "status": "different", "note": "用 ImageNet 平均值"}
+        bad = gate.confirm(self.plan, "s", str(self.d), "Epoch 0 loss 2.31")
+        self.assertTrue(any("第 2 句" in b for b in bad), bad)
+        self.assertIsNotNone(self.tool("Bash", command="python trainer.py --epochs 164"))
+
+    def test_claiming_same_needs_the_code_line(self):
+        self.paper()
+        (self.d / "trainer.py").write_text("wd = 1e-4  # weight_decay=0.0001 momentum=0.9\nmean = [0.485, 0.456, 0.406]\nbatch = 128\n", encoding="utf-8")
+        self.assertTrue(any("trainer.py:2" in b for b in gate.confirm(self.plan, "s", str(self.d), "Epoch 0 loss 2.31")))
+
+    def test_missing_paper_sentence_is_named(self):
+        self.paper()
+        del self.plan["sources"][0]["rows"][1]
+        bad = gate.confirm(self.plan, "s", str(self.d), "Epoch 0 loss 2.31")
+        self.assertTrue(any("per-pixel mean subtracted" in b for b in bad), bad)
+
+    def test_allowed_needs_users_own_words(self):
+        self.paper()
+        self.plan["sources"][0]["rows"][2]["allow"] = "使用者說前處理可以不同"
+        self.assertTrue(any("沒說過" in b for b in gate.confirm(self.plan, "s", str(self.d), "Epoch 0 loss 2.31")))
+
+    def test_long_job_passes_then_config_change_voids(self):
+        self.paper()
+        self.assertTrue(any("找不到" in b for b in gate.confirm(self.plan, "s", str(self.d), "別的輸出")))
+        self.assertEqual(gate.confirm(self.plan, "s", str(self.d), "… Epoch 0 loss 2.31 …"), [])
+        run = "python trainer.py --epochs 164"
+        self.assertIsNone(self.tool("Bash", command=run))
+        (self.d / "trainer.py").write_text("changed", encoding="utf-8")
+        self.assertIn("作廢", self.tool("Bash", command=run))
+
+    def test_long_job_needs_source_when_user_asked_to_follow_one(self):
+        gate.record_prompt("s", "照論文重現")
+        bad = gate.confirm({"items": [{"u": ["1.1"], "do": "直接開始訓練", "status": "same"}], "long": True, "no_source": "懶得逐句對照",
+                            "trial": {"cmd": "x", "evidence": "Epoch 0 loss"}}, "s", str(self.d))
+        self.assertTrue(any("no_source" in b for b in bad))
+
+    def test_quick_is_not_enough_for_long_job(self):
+        gate.record_prompt("s", "開始跑")
+        gate.confirm({"items": [{"u": ["1.1"], "do": "開始跑訓練", "status": "same"}], "files": ["."]}, "s", str(self.d))
+        self.assertIn("長時間工作", self.tool("Bash", command="python run_all.py 164"))
+
+    def test_reading_and_exempt_places_are_never_blocked(self):
+        gate.record_prompt("s", "看一下進度")
+        for c in ("git status", "git log -3", "cat trainer.py", "grep -n epochs trainer.py", "tail -5 run_all.py", "py -3 -m pytest -q", "git tag -l",
+                  "echo 'git push 之前先看'", "py -3 ~/.claude/claude-dev-system/tools/gate.py quick --do x"):
+            self.assertIsNone(self.tool("Bash", command=c), c)
+        for c in ("git push origin main", "git commit -m x", "git -C /a/b push", "rm -rf x", "gh release create v1"):
+            self.assertIsNotNone(self.tool("Bash", command=c), c)
+        self.assertIsNone(self.tool("Write", file_path=str(Path(tempfile.gettempdir()) / "x.txt")))
+        self.assertIsNone(gate.pretool({"session_id": "s", "agent_id": "a", "tool_name": "Edit", "tool_input": {"file_path": "/x/y"}}))
+        self.assertIsNone(self.tool(sid="new", file_path=str(self.d / "a.py")))
+
+    def test_model_can_reject_plan(self):
+        gate.record_prompt("s", "全部頁面都改")
+        self.model(BAD)
+        self.assertTrue(gate.confirm({"items": [{"u": ["1.1"], "do": "先改第一頁", "status": "same"}], "files": ["a.py"]}, "s", str(self.d)))
+        self.assertIsNotNone(self.tool(file_path=str(self.d / "a.py")))
+
+
+class Reply(Base):
+    TEXT = "VS Code 不支援這個功能，所以做不到，只能等官方更新之後再說，目前沒有其他辦法可以處理這件事情了，請見諒。"
+
+    def show(self, text=None, mid="m1"):
+        text = text or self.TEXT
+        base = {"session_id": "s", "transcript_path": "", "message_id": mid}
+        a = gate.display({**base, "delta": text[:20], "final": False})
+        self.assertEqual(a, {"displayContent": ""})
+        return gate.display({**base, "delta": text[20:], "final": True})["displayContent"]
+
+    def stop(self, text=None):
+        return gate.stop({"session_id": "s", "transcript_path": "", "last_assistant_message": text or self.TEXT})
+
+    def test_good_reply_is_shown_whole(self):
+        self.assertEqual(self.show(), self.TEXT)
+        self.assertIsNone(self.stop())
+        self.assertEqual(self.asked.call_count, 1)
+
+    def test_bad_reply_is_hidden_and_sent_back(self):
+        self.model(BAD)
+        self.assertEqual(self.show(), "")
+        self.assertIn("沒查過", self.stop()["reason"])
+        self.assertEqual(self.asked.call_count, 2)  # 小模型＋複判；Stop 用同一份結果，不再問一次
+
+    def test_second_model_can_overrule_first(self):
+        self.model(BAD, OK)
+        self.assertEqual(self.show(), self.TEXT)
+
+    def test_model_failure_lets_reply_through(self):
+        self.model(None)
+        self.assertEqual(self.show(), self.TEXT)
+
+    def test_gives_up_after_limit_but_says_so(self):
+        self.model(BAD)
+        for i in range(gate.MAX_REJECT):
+            self.assertEqual(self.show(self.TEXT + str(i), f"m{i}"), "")
+            self.assertIsNotNone(self.stop(self.TEXT + str(i)))
+        self.assertTrue(self.show(self.TEXT + "z", "mz").startswith("⚠"))
+        self.assertIsNone(self.stop(self.TEXT + "z"))
+        gate.record_prompt("s", "下一個問題")
+        self.assertEqual(gate.load("s")["rejects"], 0)
+
+    def test_hidden_progress_text_is_reported_after_tool(self):
+        self.model(BAD)
+        self.show()
+        self.assertIn("沒看到", gate.after_tool({"session_id": "s"}))
+        self.assertIsNone(gate.after_tool({"session_id": "s"}))
+
+    def test_short_progress_text_costs_nothing(self):
+        self.assertEqual(self.show("接著讀設定檔，再跑一次測試看看結果如何。"), "接著讀設定檔，再跑一次測試看看結果如何。")
+        self.asked.assert_not_called()
+
+    def test_switches(self):
+        gate.LOCAL.write_text(json.dumps({"gate": {"reply": False}}), encoding="utf-8")
+        self.assertIsNone(gate.display({"session_id": "s", "message_id": "m", "delta": "x", "final": True}))
+        self.assertTrue(gate.enabled("confirm"))
+        os.environ["CDS_GATE_OFF"] = "1"
+        self.assertFalse(gate.enabled("confirm"))
+
+    def test_evidence_reads_recent_tools(self):
+        t = self.d / "t.jsonl"
+        t.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in [
+            {"message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "pytest"}}]}},
+            {"message": {"content": [{"type": "tool_result", "content": "748 passed"}]}},
+            {"isSidechain": True, "message": {"content": [{"type": "tool_result", "content": "agent 的"}]}}]), encoding="utf-8")
+        e = gate.tool_evidence(str(t))
+        self.assertIn("748 passed", e)
+        self.assertNotIn("agent 的", e)
+        self.assertIn("較舊的已省略", gate.tool_evidence(str(t), 20))
+
+
+class VSCode(Base):
+    def test_only_our_key_changes_and_removal_restores(self):
+        for t in ('{\n  // 註解 {x}\n  "a": 1\n}\n', '{\r\n    "a": "b",\r\n    "c": [1]\r\n}', '// 開頭 {x}\n{\n "a": 1\n}\n'):
+            a = gate.set_wrapper(t, r"C:\u s\w.exe")
+            self.assertEqual(gate.current_wrapper(a), r"C:\u s\w.exe")
+            self.assertEqual(gate.set_wrapper(a, r"C:\u s\w.exe"), a)
+            self.assertEqual(gate.set_wrapper(a, None), t)
+        self.assertEqual(json.loads(gate.set_wrapper("{}", "W")), {gate.KEY: "W"})
+        self.assertEqual(json.loads(gate.set_wrapper("", "W")), {gate.KEY: "W"})
+
+    def test_someone_elses_wrapper_is_kept(self):
+        f = self.d / "settings.json"
+        f.write_text(json.dumps({gate.KEY: "/opt/mine"}, indent=2), encoding="utf-8")
+        os.environ["CDS_VSCODE_SETTINGS"] = str(f)
+        before = f.read_text(encoding="utf-8")
+        self.assertEqual(gate.vscode(True)[0], 1)
+        gate.vscode(False)
+        self.assertEqual(f.read_text(encoding="utf-8"), before)
+
+    def test_wrapper_drops_only_the_streaming_flag(self):
+        w = self.d / ("w.exe" if os.name == "nt" else "w.sh")
+        err = gate.build_wrapper(w)
+        if err and "編譯器" in err:
+            self.skipTest(err)
+        self.assertIsNone(err)
+        code = "import sys;sys.stdout.buffer.write(repr((sys.argv[1:],sys.stdin.read())).encode());sys.exit(7)"
+        r = subprocess.run([str(w), sys.executable, "-c", code, "--include-partial-messages", "a b", 'x"y\\', "", "中文 字"], input=b"hi", capture_output=True)
+        self.assertEqual((r.returncode, r.stdout.decode()), (7, repr((["a b", 'x"y\\', "", "中文 字"], "hi"))))
+
+
+class Hook(unittest.TestCase):
+    """整條路實跑：使用者的話 → 擋改檔 → quick → 放行。"""
+
+    def test_end_to_end(self):
+        with tempfile.TemporaryDirectory(dir=ROOT.parent) as td:
+            env = {**{k: v for k, v in os.environ.items() if k != "CDS_GATE_OFF"}, "CLAUDE_CONFIG_DIR": td, "PYTHONUTF8": "1", "CLAUDE_CODE_EXECPATH": "", "PATH": "", "USERPROFILE": td, "HOME": td}
+            Path(td, "state").mkdir()
+
+            def hook(**p):
+                r = subprocess.run([sys.executable, str(ROOT / "hooks" / "usage_guard.py")], input=json.dumps({"session_id": "e", "cwd": td, **p}).encode(), capture_output=True, env=env, timeout=60)
+                return r.stdout.decode("utf-8", "replace")
+            hook(hook_event_name="UserPromptSubmit", prompt="<system-reminder>系統塞的字</system-reminder>改標題。刪日期。")
+            edit = {"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {"file_path": str(Path(td, "a.py"))}}
+            d = json.loads(hook(**edit))["hookSpecificOutput"]
+            self.assertEqual(d["permissionDecision"], "deny")
+            self.assertIn("刪日期", d["permissionDecisionReason"])
+            self.assertNotIn("系統塞的字", d["permissionDecisionReason"])
+            r = subprocess.run([sys.executable, str(ROOT / "tools" / "gate.py"), "quick", "--do", "改標題並刪掉日期", "--files", "a.py", "--session", "e"], capture_output=True, env=env, cwd=td)
+            self.assertEqual(r.returncode, 0, r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace"))
+            self.assertEqual(hook(**edit).strip(), "")
+            out = json.loads(hook(hook_event_name="MessageDisplay", message_id="m", delta="你好", final=False))
+            self.assertEqual(out["hookSpecificOutput"], {"hookEventName": "MessageDisplay", "displayContent": ""})
+
+
+if __name__ == "__main__":
+    unittest.main()

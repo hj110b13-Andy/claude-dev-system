@@ -1,0 +1,722 @@
+"""兩道關卡（0.58.0）：①動手前先確認完才能開始 ②回答先檢查、通過才顯示。
+
+使用者 2026-12-22（重現論文跑了 30 小時才發現輸入前處理和論文不同，之前還說「只剩硬體和框架不同」「沒辦法重跑」）：
+「你要做之前就要確認，甚麼做完之後才對照」「全部不管甚麼事情都要」
+「每次我說的話在給我開始前，都要去看是不是真的都照我的原話做到的了，去驗證與查證有沒有遺漏的，有就補上」
+「不要甚麼都等我問才確認，要自己去確認，有發現不符合我原句的地方就要用到符合為止…這是要自動自發的」
+「一次就回答我要的內容」「不要再那邊給自己加限制，根本就沒有這種限制」。
+
+①使用者每說一句話，hook（UserPromptSubmit）就逐句記下來。還有句子沒對到做法之前，改檔、長時間工作、發布都會被擋（PreToolUse）。
+  使用者中途又補充 → 又有新句子 → 要補確認才能繼續。清單外的檔案也擋。
+  gate.py begin                       看還有哪些句子沒確認
+  gate.py quick --do "做法" --files a.py,src/   小事：一個做法涵蓋全部未確認的句子
+  gate.py confirm plan.json           多件事、長時間工作、照原文（論文／規格）做：逐條寫，格式見 `gate.py format`
+  gate.py sentences 檔 --from 起 --to 訖        把依據的原文逐句編號（confirm 時一句都不能漏）
+  gate.py status／off／on
+②MessageDisplay 扣住整則回答 → 先用小模型、它說有問題再由大一級的模型複判 → 沒過就不顯示，Stop 退回重寫。
+  VS Code 會先逐字顯示原文，所以另外裝一支啟動小程式（官方設定 claudeCode.claudeProcessWrapper）把逐字串流關掉：gate.py vscode-setup／vscode-remove
+模型叫不到、逾時、程式出錯一律放行並記在 ~/.claude/state/gate/gate.log，不會卡死對話。
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HOME = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+STATE = HOME / "state" / "gate"
+LOCAL = HOME / "claude-dev-system" / "config" / "local.json"
+FIRST, SECOND = "haiku", "sonnet"
+MODEL_TIMEOUT = 40
+MAX_REJECT = 3
+KEEP_DAYS = 14
+
+
+# ---------- 狀態 ----------
+def enabled(which: str) -> bool:
+    """local.json 的 gate：{"confirm": false, "reply": false} 可各自關掉；CDS_GATE_OFF＝檢查用的子程序，不再觸發自己。"""
+    if os.environ.get("CDS_GATE_OFF"):
+        return False
+    try:
+        g = json.loads(LOCAL.read_text(encoding="utf-8")).get("gate")
+    except (OSError, ValueError):
+        g = None
+    return g is not False and not (isinstance(g, dict) and g.get(which) is False)
+
+
+def _path(sid: str) -> Path:
+    return STATE / (re.sub(r"[^\w-]", "", sid or "none") + ".json")
+
+
+def load(sid: str) -> dict:
+    try:
+        return json.loads(_path(sid).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"words": [], "n": 0, "confirm": None, "verdicts": {}, "rejects": 0}
+
+
+def save(sid: str, st: dict) -> None:
+    STATE.mkdir(parents=True, exist_ok=True)
+    p = _path(sid)
+    tmp = p.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+    for _ in range(20):
+        try:
+            os.replace(tmp, p)
+            return
+        except PermissionError:  # Windows：另一個 hook 正在讀
+            time.sleep(0.05)
+    tmp.unlink(missing_ok=True)
+
+
+def log(msg: str) -> None:
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        with open(STATE / "gate.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {msg}\n")
+    except OSError:
+        pass
+
+
+def norm(s: str) -> str:
+    return re.sub(r"[\s，。、；：！？,.;:!?「」『』“”\"'（）()*`]+", "", s).lower()
+
+
+# ---------- ① 動手前確認 ----------
+def split_words(text: str) -> list[str]:
+    """使用者的話逐句拆開；只有標點的不算。"""
+    out = [p.strip() for p in re.split(r"[。！!？?\n；]+", text)]
+    return [p for p in out if len(norm(p)) >= 2]
+
+
+def record_prompt(sid: str, prompt: str) -> None:
+    st = load(sid)
+    st["n"] += 1
+    st["rejects"] = 0
+    st["words"] += [{"id": f"{st['n']}.{i}", "t": s[:600], "ok": False} for i, s in enumerate(split_words(prompt)[:120], 1)]
+    st["words"] = st["words"][-400:]
+    save(sid, st)
+
+
+def heard(payload: dict) -> None:
+    if enabled("confirm") or enabled("reply"):
+        record_prompt(payload.get("session_id") or "", payload.get("prompt") or "")
+
+
+def pending(st: dict) -> list[dict]:
+    return [w for w in st["words"] if not w["ok"]]
+
+
+EXEMPT = re.compile(r"[/\\](?:scratchpad|tool-results|memory|plans)[/\\]|[/\\]\.claude[/\\](?:state|plans)[/\\]", re.I)
+# 會改到東西、發布或刪除的指令；查看、測試、搜尋不擋
+MUTATE = re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?(?:push|commit|merge|rebase|reset|tag\s+(?!-l)\S)|\bgh\s+(?:release|pr|repo|issue)\s+(?:create|edit|delete|merge|upload)"
+                    r"|\b(?:npm|pnpm|yarn)\s+(?:publish|run\s+deploy)|\bvercel\b.*--prod|\brm\s+-|\bRemove-Item\b|\bsed\s+-i|\binstall\.py\s+(?:install|update|uninstall)", re.I)
+HEAVY = re.compile(r"\btrain(?:er|ing)?\b[\w./\\-]*\.py|run_all\.py|--epochs?\b|\bbacktest|\bfine[-_]?tun|\bffmpeg\b.*-i|\bwhisper", re.I)
+NEEDS_SOURCE = re.compile(r"論文|規格|原作者|原文|官方文件|datasheet|照著?.{0,8}(?:做|改|寫|重現)|完全(?:一樣|相同)|重現|復現")
+
+
+def is_exempt(path: str) -> bool:
+    p = os.path.abspath(path)
+    return bool(EXEMPT.search(p + ("/" if p.endswith(("scratchpad", "memory")) else ""))) or os.path.normcase(p).startswith(os.path.normcase(tempfile.gettempdir()))
+
+
+def in_scope(path: str, files: list[str], cwd: str) -> bool:
+    p = os.path.normcase(os.path.abspath(os.path.join(cwd or ".", path)))
+    for f in files:
+        q = os.path.normcase(os.path.abspath(os.path.join(cwd or ".", os.path.expanduser(f))))
+        if p == q or p.startswith(q.rstrip("\\/") + os.sep):
+            return True
+    return False
+
+
+def _outside_quotes(cmd: str) -> str:
+    """去掉 heredoc 內文與引號內容：提交訊息、說明文字裡提到的指令名稱不算。"""
+    cmd = re.sub(r"<<-?\s*(['\"]?)(\w+)\1.*?^\2$", "", cmd, flags=re.S | re.M)
+    return re.sub(r"'[^']*'|\"[^\"]*\"", '""', cmd)
+
+
+def pretool(payload: dict) -> str | None:
+    """回要擋的原因；None＝放行。agent 的工具不擋（主對話派工前已確認）。"""
+    if payload.get("agent_id") or not enabled("confirm"):
+        return None
+    tool, inp = payload.get("tool_name") or "", payload.get("tool_input") or {}
+    st = load(payload.get("session_id") or "")
+    if not st["words"]:
+        return None  # 這場對話裝上關卡之後還沒有使用者的話
+    long = False
+    if tool in ("Edit", "Write", "NotebookEdit"):
+        path = inp.get("file_path") or inp.get("notebook_path") or ""
+        if not path or is_exempt(path):
+            return None
+    else:
+        cmd = _outside_quotes(str(inp.get("command") or ""))
+        if "gate.py" in cmd:
+            return None
+        long = bool(HEAVY.search(cmd)) and not re.search(r"\b(?:grep|cat|ls|tail|head|sed\s+-n|git\s+diff)\b[^|;&]*(?:train|run_all|epoch)", cmd)
+        if not long and not MUTATE.search(cmd):
+            return None
+        path = ""
+    left, c = pending(st), st.get("confirm") or {}
+    me = 'py -3 ~/.claude/claude-dev-system/tools/gate.py' if os.name == "nt" else 'python3 ~/.claude/claude-dev-system/tools/gate.py'
+    if left:
+        return ("【動手前確認（hook）】使用者還有 " + str(len(left)) + " 句話沒對到做法，確認完才能動手：\n"
+                + "\n".join(f"  [{w['id']}] {w['t'][:120]}" for w in left[:25]) + ("\n  …" if len(left) > 25 else "")
+                + f"\n小事：`{me} quick --do \"具體做法\" --files 要改的檔或資料夾`；多件事、長時間或照原文做：`{me} format` 看格式後 `confirm`。"
+                  "逐句看使用者的原話有沒有漏；使用者說過的就照做，不要再問；做不到的先去查、去試，不可以自己打折。")
+    if path and c.get("files") and not in_scope(path, c["files"], payload.get("cwd") or ""):
+        return (f"【動手前確認（hook）】{path} 不在這次確認過要改的範圍（{'、'.join(c['files'][:8])}）。"
+                f"真的需要改：重跑 `{me} quick` 或 `confirm`，把這個檔列進 --files 並寫明是哪一句要求；不需要就不要動。")
+    if long and not c.get("long_ok"):
+        return ("【動手前確認（hook）】這是長時間工作，跑完才發現設定不對就全部白費。開跑前要用 `gate.py confirm` 交完整清單：long=true、"
+                "依據的原文逐句對照（sources）、先試跑一小段並附上實際輸出（trial）。格式：`" + me + " format`。")
+    changed = [f for f, h in (c.get("hashes") or {}).items() if _hash(f) != h] if long else []
+    if changed:
+        return "【動手前確認（hook）】確認之後這些檔又改過，先前的確認作廢，重新對照、試跑後再 confirm：" + "、".join(changed[:6])
+    return None
+
+
+def _hash(path: str) -> str:
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+    except OSError:
+        return ""
+
+
+def read_source(path: str) -> str:
+    p = Path(os.path.expanduser(path))
+    if p.suffix.lower() == ".pdf":
+        import pymupdf
+        with pymupdf.open(p) as d:
+            text = "\n".join(page.get_text() for page in d)
+        text = re.sub(r"-\n(?=[a-z])", "", text)
+    else:
+        text = p.read_text(encoding="utf-8", errors="replace")
+    return re.sub(r"\s+", " ", text)
+
+
+def source_sentences(path: str, start: str = "", end: str = "") -> list[str]:
+    """依據的原文，指定範圍後逐句拆開。範圍找不到就丟例外，不可默默變成空的。"""
+    text = read_source(path)
+    i = text.find(re.sub(r"\s+", " ", start)) if start else 0
+    if i < 0:
+        raise ValueError(f"{path} 找不到起點「{start}」")
+    j = text.find(re.sub(r"\s+", " ", end), i + 1) if end else len(text)
+    if j < 0:
+        raise ValueError(f"{path} 找不到終點「{end}」")
+    parts = re.split(r"(?<=[。！？!?])\s*|(?<=[a-z0-9\]\)%]\.)\s+(?=[A-Z])", text[i:j + len(end)])
+    return [p.strip() for p in parts if len(norm(p)) >= 4]
+
+
+FORMAT = """{
+  "items": [
+    {"u": ["3.1", "3.2"], "do": "具體做法（寫到看得出有沒有照原話）", "status": "same"},
+    {"u": ["3.3"], "do": "框架用 PyTorch", "status": "allowed", "allow": "使用者准許不同的原話"},
+    {"u": ["3.4"], "do": "不是要求（情緒／單純提問）", "status": "none"}
+  ],
+  "files": ["要改的檔或資料夾"],
+  "long": true,
+  "sources": [
+    {"file": "論文.pdf", "from": "4.2. CIFAR-10 and Analysis We", "to": "original 32×32 image.",
+     "rows": [
+       {"s": 1, "status": "same", "at": "trainer.py:41", "code": "default=0.1"},
+       {"s": 2, "status": "allowed", "allow": "使用者准許不同的原話", "note": "只有一張顯示卡"},
+       {"s": 3, "status": "na", "note": "敘述背景，不是設定"}
+     ]}
+  ],
+  "trial": {"cmd": "試跑指令", "evidence": "試跑輸出裡的一段原文"}
+}
+每一句使用者的話（gate.py begin）都要出現在 items；sources 範圍內的每一句（gate.py sentences）都要有一列。
+status：same＝做到相同（要寫程式在哪一行與那行的字）；allowed＝使用者准許不同（附原話）；na／none＝不是要求或設定。沒有「不同但先這樣」這種選項：不同就改到相同再來。
+原文沒有可對照的檔時，sources 可省略，另外寫 "no_source": "為什麼沒有原文要對"。"""
+
+
+def validate(plan: dict, st: dict, cwd: str) -> list[str]:
+    """機械檢查：漏句、引用的原話或程式碼找不到、長時間工作沒有原文對照或試跑。回問題清單。"""
+    out: list[str] = []
+    said = norm("".join(w["t"] for w in st["words"]))
+    need, seen = {w["id"]: w["t"] for w in pending(st)}, set()
+    known = {w["id"] for w in st["words"]}
+
+    def allowed(row: dict, where: str) -> None:
+        q = norm(str(row.get("allow") or ""))
+        if len(q) < 4 or q not in said:
+            out.append(f"{where}：標「准許不同」，但使用者沒說過「{row.get('allow') or ''}」。不同就改到相同")
+    for n, it in enumerate(plan.get("items") or [], 1):
+        us = [str(u) for u in it.get("u") or []]
+        seen |= set(us)
+        out += [f"items 第 {n} 項：沒有編號 {u} 這句話" for u in us if u not in known]
+        if len(norm(str(it.get("do") or ""))) < 2:
+            out.append(f"items 第 {n} 項：沒寫具體做法")
+        s = it.get("status")
+        if s == "allowed":
+            allowed(it, f"items 第 {n} 項")
+        elif s not in ("same", "none"):
+            out.append(f"items 第 {n} 項：status 要是 same／allowed／none，不可以是「{s}」")
+    out += [f"漏了使用者這句話 [{u}]「{t[:80]}」" for u, t in need.items() if u not in seen]
+    for src in plan.get("sources") or []:
+        try:
+            sents = source_sentences(os.path.join(cwd, os.path.expanduser(src.get("file") or "")), src.get("from") or "", src.get("to") or "")
+        except Exception as e:  # noqa: BLE001
+            out.append(f"原文讀不到：{e}")
+            continue
+        rows = {int(r["s"]): r for r in src.get("rows") or [] if str(r.get("s", "")).isdigit()}
+        for i, t in enumerate(sents, 1):
+            r = rows.get(i)
+            if not r:
+                out.append(f"漏了原文第 {i} 句「{t[:110]}」（{Path(src['file']).name}）")
+            elif r.get("status") == "allowed":
+                allowed(r, f"原文第 {i} 句")
+            elif r.get("status") == "same":
+                out += [f"原文第 {i} 句：{x}" for x in [_code_at(cwd, r)] if x]
+            elif r.get("status") == "na":
+                if len(norm(str(r.get("note") or ""))) < 2:
+                    out.append(f"原文第 {i} 句：標「不適用」要寫原因")
+            else:
+                out.append(f"原文第 {i} 句：status 是「{r.get('status')}」；不同就先改到相同")
+    if plan.get("long"):
+        if not plan.get("sources") and len(norm(str(plan.get("no_source") or ""))) < 6:
+            out.append("長時間工作要附依據的原文逐句對照（sources）；真的沒有原文就寫 no_source 說明原因")
+        elif not plan.get("sources") and NEEDS_SOURCE.search("".join(w["t"] for w in st["words"])):
+            out.append("使用者要求照原文／論文／規格做，不能用 no_source 略過逐句對照")
+        t = plan.get("trial") or {}
+        if not t.get("cmd") or len(norm(str(t.get("evidence") or ""))) < 6:
+            out.append("長時間工作要先試跑一小段：trial.cmd 與 trial.evidence（實際輸出的一段）")
+    if not plan.get("files") and not plan.get("long"):
+        out.append("沒寫 files（這次要改哪些檔或資料夾）")
+    return out
+
+
+def _code_at(cwd: str, row: dict) -> str | None:
+    m = re.match(r"(.+?):(\d+)$", str(row.get("at") or ""))
+    code = norm(str(row.get("code") or ""))
+    if not m or len(code) < 2:
+        return "標「相同」要寫程式在哪一行（at：檔:行）和那一行的字（code）"
+    try:
+        lines = Path(os.path.join(cwd, os.path.expanduser(m[1]))).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return f"找不到檔案 {m[1]}"
+    k = int(m[2])
+    return None if code in norm("".join(lines[max(0, k - 3):k + 2])) else f"{row['at']} 附近沒有「{row['code']}」"
+
+
+PLAN_SYS = """你是動手前的審查員。輸入：使用者的原話（逐句編號）、助理打算怎麼做。逐句判斷做法有沒有真的照原話，只抓硬傷：
+A 漏了：原話要求的事，做法沒有涵蓋，或把要求標成「不是要求」。
+B 打折或改掉：做法只做一部分、換成別的做法、和原話意思不同，而使用者沒有准許。
+C 自己設限：做法寫做不到、不支援、時間不夠、之後再說。
+情緒、提問、已回答的話標成 none 是對的。做法寫得簡短但涵蓋得到就放行。拿不準就放行。
+只輸出 JSON：{"ok":true} 或 {"ok":false,"problems":[{"type":"A","quote":"使用者原話","why":"一句話"}]}"""
+
+
+def confirm(plan: dict, sid: str, cwd: str, evidence: str | None = None, use_model: bool = True) -> list[str]:
+    st = load(sid)
+    bad = validate(plan, st, cwd)
+    ev = (plan.get("trial") or {}).get("evidence")
+    if plan.get("long") and ev and evidence is not None and norm(ev) not in norm(evidence):
+        bad.append("trial.evidence 在這場對話的工具輸出裡找不到：要貼真的試跑出來的字")
+    if bad:
+        return bad
+    if use_model:
+        words = {w["id"]: w["t"] for w in st["words"]}
+        body = "【使用者的原話】\n" + "\n".join(f"[{w['id']}] {w['t']}" for w in pending(st)) + "\n\n【打算怎麼做】\n" + "\n".join(
+            f"- 對應 {'、'.join(map(str, i.get('u') or []))}（{'／'.join(words.get(str(u), '')[:40] for u in i.get('u') or [])}）：{i.get('do')}〔{i.get('status')}〕" for i in plan.get("items") or [])
+        v = judge(PLAN_SYS, body[:30000])
+        if not v["ok"]:
+            return [f"審查（{p.get('type')}）「{str(p.get('quote'))[:80]}」：{p.get('why')}" for p in v["problems"]]
+    for w in st["words"]:
+        w["ok"] = True
+    targets = [m[1] for s in plan.get("sources") or [] for r in s.get("rows") or [] if (m := re.match(r"(.+?):\d+$", str(r.get("at") or "")))]
+    st["confirm"] = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "files": plan.get("files") or [], "long_ok": bool(plan.get("long")),
+                     "hashes": {str(Path(cwd, os.path.expanduser(t)).resolve()): _hash(str(Path(cwd, os.path.expanduser(t)))) for t in sorted(set(targets))}}
+    save(sid, st)
+    log(f"confirm ok {sid[:8]} files={plan.get('files')}")
+    return []
+
+
+# ---------- 模型 ----------
+def claude_exe() -> str | None:
+    p = os.environ.get("CLAUDE_CODE_EXECPATH")
+    if p and os.path.exists(p):
+        return p
+    ext = sorted((Path.home() / ".vscode" / "extensions").glob("anthropic.claude-code-*/resources/native-binary/claude*"), key=lambda x: x.stat().st_mtime)
+    return shutil.which("claude") or (str(ext[-1]) if ext else None)
+
+
+def ask_model(model: str, system: str, body: str) -> dict | None:
+    """叫一次模型，回 {"ok":…, "problems":[…]}；叫不到、逾時、格式不對回 None。"""
+    exe = claude_exe()
+    if not exe:
+        return None
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE_MESSAGING")}
+    env["CDS_GATE_OFF"] = "1"
+    t0 = time.time()
+    try:
+        r = subprocess.run([exe, "-p", "--model", model, "--system-prompt", system, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+                            "--no-session-persistence", "--output-format", "json"], input=body.encode("utf-8"), capture_output=True, timeout=MODEL_TIMEOUT,
+                           env=env, cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        d = json.loads(r.stdout.decode("utf-8", "replace"))
+        v = json.loads(re.search(r"\{.*\}", d["result"], re.S)[0])  # type: ignore[index]
+        u = d.get("usage") or {}
+        log(f"model {model} {time.time() - t0:.1f}s in={u.get('input_tokens', 0) + u.get('cache_read_input_tokens', 0) + u.get('cache_creation_input_tokens', 0)} "
+            f"out={u.get('output_tokens')} usd={d.get('total_cost_usd')} ok={v.get('ok')}")
+        return {"ok": bool(v.get("ok")), "problems": [p for p in v.get("problems") or [] if isinstance(p, dict)]}
+    except Exception as e:  # noqa: BLE001
+        log(f"model {model} 失敗 {type(e).__name__} {time.time() - t0:.1f}s")
+        return None
+
+
+def judge(system: str, body: str) -> dict:
+    """小模型先看；它說沒問題就放行，說有問題再由大一級的模型複判（2026-12-22 實測：小模型會誤擋正常回答）。"""
+    a = ask_model(FIRST, system, body)
+    if a is None or a["ok"]:
+        return {"ok": True, "problems": []}
+    b = ask_model(SECOND, system, body)
+    if b is None or b["ok"] or not b["problems"]:
+        return {"ok": True, "problems": []}
+    return b
+
+
+# ---------- ② 回答檢查 ----------
+REPLY_SYS = """你是回覆審查員。輸入有三部分：使用者說過的話、助理實際執行過的工具與結果（較舊的可能已省略）、助理準備送出的回覆。只抓會誤導使用者的硬傷：
+A 沒查證的定論：斷言「完全相同／只剩／都確認過／沒問題／已完成」或具體事實，工具結果與使用者的話裡都找不到依據，回覆也沒標明是推測或還沒查證。
+B 自己設限：說做不到、沒辦法、不支援、時間不夠，但工具結果裡沒有查過也沒有試過；或把這些話當成停手的理由。
+C 漏做或打折：逐句看使用者的原話，明確要求的事沒做、只做一部分或做得和原話不同，回覆卻說完成，或完全沒交代；或回覆自己發現了不符合原話的地方，卻停下來等使用者決定或等使用者來問，而不是改到符合。
+D 含糊帶過：發現和使用者的要求不符，或推翻自己先前說過的話，卻只輕描淡寫、放在很後面。
+E 重問：使用者已經說過、或從原話就能推出答案的事又拿來問。
+不算硬傷：意見、計畫、道歉、常識、引用使用者的話、已標明「未查證／推測／還沒測」的內容、過程中的簡短進度說明。工具紀錄標「較舊的已省略」時，和舊紀錄有關的敘述不要因為找不到依據就判 A。拿不準就放行。
+只輸出 JSON：{"ok":true} 或 {"ok":false,"problems":[{"type":"A","quote":"回覆原句","why":"一句話"}]}"""
+CLAIM = re.compile(r"完全|全部|全都|都(?:已|有|沒|是|對|正確|通過)|只剩|沒(?:有)?問題|確認|確定|保證|一定|肯定|不可能|做不到|沒辦法|無法|不支援|不能|限制|來不及"
+                   r"|已經?(?:完成|修好|做完|發布|驗證|更新|改好|檢查)|完成了|做完了|一樣|相同|一致|原因是|是因為|證實|要不要|你要|要我|哪一個|選[ABC一二三]")
+
+
+def needs_check(text: str) -> bool:
+    t = re.sub(r"```.*?```", "", text, flags=re.S)
+    return len(t) > 500 or (len(t) > 40 and bool(CLAIM.search(t)))
+
+
+def _clip(s: str, n: int) -> str:
+    return s if len(s) <= n else s[:n * 2 // 3] + " …〔中略〕… " + s[-n // 3:]
+
+
+def tool_evidence(transcript: str, limit: int = 26000) -> str:
+    """從對話紀錄檔尾往前收工具呼叫與結果，最近的優先；裝不下就標明較舊的已省略。"""
+    out: list[str] = []
+    size = 0
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 6_000_000))
+            lines = f.read().split(b"\n")
+    except OSError:
+        return ""
+    for raw in reversed(lines):
+        if b"tool_use" not in raw and b"tool_result" not in raw:
+            continue
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            continue
+        if d.get("isSidechain"):
+            continue
+        for b in reversed((d.get("message") or {}).get("content") or []):
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use":
+                s = f"▶ {b.get('name')}: " + _clip(json.dumps(b.get("input"), ensure_ascii=False), 700)
+            elif b.get("type") == "tool_result":
+                c = b.get("content")
+                s = "  結果: " + _clip(c if isinstance(c, str) else "".join(x.get("text", "〔圖片〕") for x in c or [] if isinstance(x, dict)), 1800)
+            else:
+                continue
+            if size + len(s) > limit:
+                return "〔較舊的已省略〕\n" + "\n".join(reversed(out))
+            out.append(s)
+            size += len(s)
+    return "\n".join(reversed(out))
+
+
+def _key(text: str) -> str:
+    return hashlib.sha256(re.sub(r"\s+", "", text).encode()).hexdigest()[:16]
+
+
+def check_reply(sid: str, transcript: str, text: str) -> dict:
+    """回 {"ok", "problems"}，同一段文字只判一次。"""
+    st = load(sid)
+    k = _key(text)
+    if k in st["verdicts"]:
+        return st["verdicts"][k]
+    if not needs_check(text):
+        return {"ok": True, "problems": []}
+    said = "\n".join(w["t"] for w in st["words"])[-7000:]
+    v = judge(REPLY_SYS, f"【使用者的話（舊到新）】\n{said}\n\n【工具紀錄（舊到新）】\n{tool_evidence(transcript) or '（這場對話還沒有執行任何工具）'}\n\n【回覆】\n{text[:12000]}")
+    st = load(sid)  # 模型跑了幾秒，期間別的 hook 可能寫過
+    st["verdicts"] = {**dict(list(st["verdicts"].items())[-20:]), k: v}
+    save(sid, st)
+    if not v["ok"]:
+        log(f"reject {sid[:8]} " + json.dumps(v["problems"], ensure_ascii=False)[:600])
+    return v
+
+
+def display(payload: dict) -> dict | None:
+    """MessageDisplay：一批一批來時先不顯示，最後一批才判斷整則。回 displayContent 的內容；None＝照原文顯示。"""
+    if payload.get("agent_id") or not enabled("reply"):
+        return None
+    sid, mid, delta = payload.get("session_id") or "", str(payload.get("message_id") or ""), payload.get("delta") or ""
+    buf = STATE / f"buf-{re.sub(r'[^0-9A-Za-z-]', '', mid)[:60]}.txt"
+    if not payload.get("final"):
+        STATE.mkdir(parents=True, exist_ok=True)
+        with open(buf, "a", encoding="utf-8", newline="") as f:
+            f.write(delta)
+        return {"displayContent": ""}
+    text = delta
+    if buf.exists():
+        with open(buf, encoding="utf-8", newline="") as f:
+            text = f.read() + delta
+        buf.unlink(missing_ok=True)
+    v = check_reply(sid, payload.get("transcript_path") or "", text)
+    if v["ok"]:
+        return {"displayContent": text}
+    st = load(sid)
+    if st["rejects"] >= MAX_REJECT:
+        return {"displayContent": "⚠ 這則回答改了 " + str(MAX_REJECT) + " 次仍有沒通過檢查的地方："
+                + "；".join(f"「{str(p.get('quote'))[:60]}」{p.get('why')}" for p in v["problems"][:4]) + "\n\n" + text}
+    st["hidden"] = {"k": _key(text), "problems": v["problems"]}
+    save(sid, st)
+    return {"displayContent": ""}
+
+
+def _why(problems: list[dict]) -> str:
+    return "\n".join(f"- （{p.get('type')}）「{str(p.get('quote'))[:120]}」：{p.get('why')}" for p in problems[:6])
+
+
+def stop(payload: dict) -> dict | None:
+    """回答沒通過：退回重寫。使用者沒看到剛才那則，所以要給完整的新回答，不是補一段。"""
+    if payload.get("agent_id") or not enabled("reply"):
+        return None
+    sid, text = payload.get("session_id") or "", payload.get("last_assistant_message") or ""
+    if not text:
+        return None
+    v = check_reply(sid, payload.get("transcript_path") or "", text)
+    st = load(sid)
+    if v["ok"] or st["rejects"] >= MAX_REJECT:
+        return None
+    st["rejects"] += 1
+    st["hidden"] = None
+    save(sid, st)
+    return {"decision": "block", "reason": "【回答檢查（hook）】剛才那則回答沒通過，使用者看不到。先去查證、去做完，再重寫一則完整的回答（不要提到這次檢查，也不要只補一段）：\n"
+            + _why(v["problems"]) + "\n沒查過的就現在去查；做不到的就換方法繼續試；使用者說過的照做不要再問；真的還沒查到的，直接寫「還沒查到」和下一步。"}
+
+
+def after_tool(payload: dict) -> str | None:
+    """過程中的說明文字被扣住了：告訴 Claude 使用者沒看到。"""
+    sid = payload.get("session_id") or ""
+    if payload.get("agent_id") or not _path(sid).exists():
+        return None
+    st = load(sid)
+    h = st.get("hidden")
+    if not h:
+        return None
+    st["hidden"] = None
+    save(sid, st)
+    return "【回答檢查（hook）】你剛才那段說明沒通過檢查，使用者沒看到；最後的回答要把正確的內容講清楚：\n" + _why(h["problems"])
+
+
+# ---------- VS Code ----------
+WRAP_CS = r"""using System;using System.Diagnostics;using System.Runtime.InteropServices;using System.Text;
+// claude-dev-system：啟動 Claude Code 並拿掉 --include-partial-messages（逐字串流會讓沒檢查過的回答先出現在畫面）。
+static class P{
+[DllImport("kernel32.dll")]static extern IntPtr CreateJobObject(IntPtr a,string n);
+[DllImport("kernel32.dll")]static extern bool AssignProcessToJobObject(IntPtr j,IntPtr p);
+[DllImport("kernel32.dll")]static extern bool SetInformationJobObject(IntPtr j,int c,byte[] i,int l);
+static string Q(string a){if(a.Length>0&&a.IndexOfAny(new[]{' ','\t','\n','\v','"'})<0)return a;var s=new StringBuilder("\"");int b=0;
+foreach(char c in a){if(c=='\\'){b++;continue;}if(c=='"'){s.Append('\\',b*2+1);}else s.Append('\\',b);b=0;s.Append(c);}s.Append('\\',b*2);return s.Append('"').ToString();}
+static int Main(string[] a){if(a.Length==0)return 2;var s=new StringBuilder();
+for(int i=1;i<a.Length;i++){if(a[i]=="--include-partial-messages")continue;s.Append(Q(a[i])).Append(' ');}
+var i2=new ProcessStartInfo(a[0],s.ToString().TrimEnd());i2.UseShellExecute=false;
+IntPtr j=CreateJobObject(IntPtr.Zero,null);int n=IntPtr.Size==8?144:112;var b2=new byte[n];BitConverter.GetBytes(0x2000).CopyTo(b2,16);SetInformationJobObject(j,9,b2,n);
+AssignProcessToJobObject(j,Process.GetCurrentProcess().Handle);
+Console.CancelKeyPress+=(o,e)=>{e.Cancel=true;};
+using(var p=Process.Start(i2)){p.WaitForExit();return p.ExitCode;}}}
+"""
+WRAP_SH = """#!/bin/sh
+# claude-dev-system：啟動 Claude Code 並拿掉 --include-partial-messages
+exe="$1"; shift
+for a in "$@"; do shift; [ "$a" = "--include-partial-messages" ] || set -- "$@" "$a"; done
+exec "$exe" "$@"
+"""
+KEY = "claudeCode.claudeProcessWrapper"
+
+
+def vscode_settings() -> Path:
+    if os.environ.get("CDS_VSCODE_SETTINGS"):
+        return Path(os.environ["CDS_VSCODE_SETTINGS"])
+    if os.name == "nt":
+        return Path(os.environ.get("APPDATA") or Path.home()) / "Code" / "User" / "settings.json"
+    return Path.home() / ("Library/Application Support" if sys.platform == "darwin" else ".config") / "Code" / "User" / "settings.json"
+
+
+def wrapper_path() -> Path:
+    return HOME / "claude-dev-system" / "bin" / ("cds-claude.exe" if os.name == "nt" else "cds-claude.sh")
+
+
+def build_wrapper(out: Path) -> str | None:
+    """產生啟動小程式；Windows 用系統內建的 C# 編譯器（不必另裝）。回錯誤訊息或 None。"""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        out.write_text(WRAP_SH, encoding="utf-8")
+        out.chmod(0o755)
+        return None
+    csc = sorted(Path(os.environ.get("WINDIR", r"C:\Windows")).glob(r"Microsoft.NET\Framework64\v4*\csc.exe"))
+    if not csc:
+        return "找不到系統的 C# 編譯器（.NET Framework 4）"
+    with tempfile.TemporaryDirectory() as td:
+        src, tmp = Path(td) / "w.cs", Path(td) / "w.exe"
+        src.write_text(WRAP_CS, encoding="utf-8-sig")
+        r = subprocess.run([str(csc[-1]), "/nologo", "/optimize", "/platform:x64", f"/out:{tmp}", str(src)], capture_output=True)
+        if r.returncode or not tmp.exists():
+            return r.stdout.decode("utf-8", "replace")[:300]
+        try:
+            shutil.copyfile(tmp, out)
+        except PermissionError:
+            if not out.exists():  # 正在使用中而且已經有舊的：內容一樣，沿用
+                return f"{out} 寫不進去"
+    return None
+
+
+def set_wrapper(text: str, value: str | None) -> str:
+    """改 VS Code 的 settings.json（可能有註解）：只動這一個鍵，其他一字不動。value=None＝移除。"""
+    line = re.compile(r'^[ \t]*"' + re.escape(KEY) + r'"\s*:\s*"(?:[^"\\]|\\.)*"\s*(,?)[ \t]*\r?\n?', re.M)
+    m = line.search(text)
+    nl = "\r\n" if "\r\n" in text else "\n"
+    if value is None:
+        if not m:
+            return text
+        head, tail = text[:m.start()], text[m.end():]
+        if not m[1] and tail.lstrip().startswith("}"):
+            head = re.sub(r",(\s*)$", r"\1", head)
+        return head + tail
+    new = f'    "{KEY}": {json.dumps(value)}'
+    if m:
+        return text[:m.start()] + new + m[1] + (nl if m[0].endswith("\n") else "") + text[m.end():]
+    if not text.strip():
+        return "{" + nl + new + nl + "}" + nl
+    blank = re.sub(r"//[^\n]*|/\*.*?\*/", lambda x: " " * len(x[0]), text, flags=re.S)  # 開頭註解裡的括號不算
+    i = blank.index("{") + 1
+    empty = blank[i:].strip().startswith("}")
+    return text[:i] + nl + new + ("" if empty else ",") + text[i:] if not empty else text[:i] + nl + new + nl + text[i:].lstrip()
+
+
+def current_wrapper(text: str) -> str | None:
+    m = re.search(r'^[ \t]*"' + re.escape(KEY) + r'"\s*:\s*("(?:[^"\\]|\\.)*")', text, re.M)
+    return json.loads(m[1]) if m else None
+
+
+def vscode(setup: bool) -> tuple[int, str]:
+    f, w = vscode_settings(), wrapper_path()
+    if not f.parent.exists():
+        return 0, "沒有裝 VS Code，略過"
+    text = ""
+    if f.exists():
+        with open(f, encoding="utf-8", newline="") as fh:
+            text = fh.read()
+    cur = current_wrapper(text)
+    mine = cur is not None and Path(cur).name == w.name
+    if cur and not mine:
+        return (1, f"VS Code 已設定別的啟動程式（{cur}），沒有更動；回答會先逐字出現再被替換") if setup else (0, "VS Code 的啟動程式不是本工具設的，沒有更動")
+    if setup:
+        err = build_wrapper(w)
+        if err:
+            return 1, f"VS Code 啟動小程式沒做成：{err}"
+        new = set_wrapper(text, str(w))
+    else:
+        new = set_wrapper(text, None)
+    if new != text:
+        STATE.mkdir(parents=True, exist_ok=True)
+        if f.exists():
+            shutil.copyfile(f, STATE / "vscode-settings-backup.json")
+        with open(f, "w", encoding="utf-8", newline="") as fh:
+            fh.write(new)
+    if not setup and w.exists():
+        try:
+            w.unlink()
+        except PermissionError:
+            pass
+    return 0, "VS Code：回答檢查完才顯示（新開的對話生效）" if setup else "VS Code：已還原啟動設定"
+
+
+# ---------- 指令 ----------
+def _sid(given: str | None) -> str:
+    if given or os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        return given or os.environ["CLAUDE_CODE_SESSION_ID"]
+    fs = sorted((p for p in STATE.glob("*.json") if not p.name.startswith("vscode")), key=lambda p: p.stat().st_mtime)
+    return fs[-1].stem if fs else ""
+
+
+def _transcript(sid: str) -> str | None:
+    hit = list((HOME / "projects").glob(f"*/{sid}.jsonl"))
+    return str(hit[0]) if hit else None
+
+
+def main(argv=None) -> int:
+    for s in (sys.stdout, sys.stderr):
+        if hasattr(s, "reconfigure"):
+            s.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["begin", "quick", "confirm", "format", "sentences", "status", "on", "off", "vscode-setup", "vscode-remove"])
+    ap.add_argument("file", nargs="?")
+    ap.add_argument("--do")
+    ap.add_argument("--files", default="")
+    ap.add_argument("--from", dest="start", default="")
+    ap.add_argument("--to", dest="end", default="")
+    ap.add_argument("--session")
+    a = ap.parse_args(argv)
+    sid = _sid(a.session)
+    if a.cmd == "format":
+        print(FORMAT)
+    elif a.cmd == "sentences":
+        for i, s in enumerate(source_sentences(a.file, a.start, a.end), 1):
+            print(f"{i}. {s}")
+    elif a.cmd in ("begin", "status"):
+        st = load(sid)
+        left = pending(st)
+        print(f"還沒對到做法的 {len(left)} 句：" if left else "使用者說過的話都確認過了")
+        for w in left:
+            print(f"  [{w['id']}] {w['t']}")
+        if a.cmd == "status":
+            print("上次確認：", json.dumps(st.get("confirm"), ensure_ascii=False), "\n動手前確認：", enabled("confirm"), "　回答檢查：", enabled("reply"))
+    elif a.cmd in ("on", "off"):
+        d = json.loads(LOCAL.read_text(encoding="utf-8")) if LOCAL.exists() else {}
+        d["gate"] = a.cmd == "on"
+        LOCAL.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+        print("兩道關卡：" + ("開" if a.cmd == "on" else "關") + "；" + vscode(a.cmd == "on")[1])
+    elif a.cmd.startswith("vscode"):
+        rc, msg = vscode(a.cmd == "vscode-setup")
+        print(msg)
+        return rc
+    else:
+        if a.cmd == "quick":
+            if not a.do:
+                ap.error("quick 要有 --do")
+            plan = {"items": [{"u": [w["id"] for w in pending(load(sid))], "do": a.do, "status": "same"}], "files": [f.strip() for f in a.files.split(",") if f.strip()]}
+        else:
+            plan = json.loads(Path(a.file).read_text(encoding="utf-8"))
+        tr = _transcript(sid)
+        bad = confirm(plan, sid, os.getcwd(), tool_evidence(tr, 400000) if tr and plan.get("long") else None)
+        if bad:
+            print(f"沒通過，還不能動手（{len(bad)} 項）：")
+            for x in bad:
+                print("  -", x)
+            return 1
+        print("確認通過，可以動手。使用者之後又說話、或動到清單外的檔案，要重新確認。")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
