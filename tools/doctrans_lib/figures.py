@@ -324,20 +324,43 @@ def caption_side(pdf) -> str:
     text = pdf[0].get_text() + pdf[-1].get_text()
     return "below" if CAPTION_BELOW_VENDORS.search(text) else "above"
 
+# 學術論文（doctrans.json 的 doc_type＝paper）：座標軸名稱、圖例說明要翻（規格書版的「縮寫原樣保留」會讓 Gemini 全部留英文，
+# 2026-12-21 He et al. 2016 七張圖的標籤全部原樣保留）
+TPROMPT_PAPER = """以下是論文《{product}》中各張圖的「圖說標題」與「圖中英文標籤」，JSON 格式。
+請翻成台灣繁體中文學術用語，回傳相同結構的 JSON（只要 JSON）：{"<圖號>": {"title": "中文圖說", "labels": {"<英文原字串>": "<中文>"}}}
+規則：座標軸名稱、圖例說明、一般英文字詞要翻，用詞與正文一致（error→錯誤率、training error→訓練錯誤率、test error→測試錯誤率、
+iter.→迭代、output size→輸出大小、image→影像、20-layer→20 層、plain→一般網路、residual→殘差網路、identity→恆等）；
+模型與方法名稱（ResNet-20、VGG-19、plain-20）、層的規格（3x3 conv, 64、fc 1000、avg pool、relu、pool, /2）一律原樣保留（labels 填原字串），
+數學符號、數字與單位也原樣保留；譯文要短（放回原圖相同位置）；不可用 LaTeX；
+labels 必須是物件且每個輸入字串都要有一筆。
+
+{data}"""
+
+
+NUMERIC = re.compile(r"^[\d.,+\-−%]+$")
+
 
 def group_labels(page, reg) -> list[dict]:
     pm = _pymupdf()
-    lines = []
+    lines, rotated = [], []
     for blk in page.get_text("dict", clip=reg)["blocks"]:
         for ln in blk.get("lines", []):
             if abs(ln["dir"][0] - 1) > 0.01:
-                continue  # 旋轉文字保留原文
+                # 直排文字（論文的 Y 軸名稱「training error (%)」）：整行一個標籤，放回時照原方向旋轉；斜排的不動
+                t = " ".join(sp["text"].strip() for sp in ln["spans"] if sp["text"].strip())
+                if abs(ln["dir"][0]) < 0.01 and abs(abs(ln["dir"][1]) - 1) < 0.01 and re.search(r"[A-Za-z]{2,}", t):
+                    sp0 = next(sp for sp in ln["spans"] if sp["text"].strip())
+                    rotated.append({"text": t, "bbox": [round(v, 2) for v in ln["bbox"]], "size": round(max(sp["size"] for sp in ln["spans"]), 2),
+                                    "color": sp0["color"], "rot": 90 if ln["dir"][1] < 0 else 270})
+                continue
             cur = None
             for sp in ln["spans"]:
                 if not sp["text"].strip():
                     continue
                 r = pm.Rect(sp["bbox"])
-                if cur and r.x0 - cur["rect"].x1 < sp["size"] * 1.2:
+                # 刻度數字和旁邊的軸名不併（He et al. 2016 圖 4「30」＋「iter. (1e4)」併成「30 迭代 (1e4)」擠成兩行）
+                tick = cur and (NUMERIC.match(cur["text"]) or NUMERIC.match(sp["text"].strip())) and r.x0 - cur["rect"].x1 > sp["size"] * 0.25
+                if cur and r.x0 - cur["rect"].x1 < sp["size"] * 1.2 and not tick:
                     cur["text"] += " " + sp["text"].strip()
                     cur["rect"] |= r
                 else:
@@ -352,7 +375,8 @@ def group_labels(page, reg) -> list[dict]:
             last = g["last"]
             ov = min(r.x1, last.x1) - max(r.x0, last.x0)
             cx = abs((r.x0 + r.x1) / 2 - (last.x0 + last.x1) / 2)
-            if -1 <= r.y0 - last.y1 < l["size"] * 0.7 and abs(g["size"] - l["size"]) < 0.6 and ov > 0 and cx < max(r.width, last.width) * 0.5:
+            if (-1 <= r.y0 - last.y1 < l["size"] * 0.7 and abs(g["size"] - l["size"]) < 0.6 and ov > 0 and cx < max(r.width, last.width) * 0.5
+                    and not NUMERIC.match(g["text"]) and not NUMERIC.match(l["text"])):  # 刻度數字不和上下的軸名併成一組
                 hit = g
                 break
         if hit:
@@ -362,7 +386,7 @@ def group_labels(page, reg) -> list[dict]:
         else:
             groups.append({"text": l["text"], "rect": pm.Rect(r), "last": r, "size": l["size"], "color": l["color"]})
     return [{"text": g["text"], "bbox": [round(v, 2) for v in g["rect"]], "size": round(g["size"], 2), "color": g["color"]}
-            for g in groups if re.search(r"[A-Za-z]{2,}", g["text"])]
+            for g in groups if re.search(r"[A-Za-z]{2,}", g["text"])] + rotated
 
 
 def _split_captions(page) -> list[tuple]:
@@ -463,7 +487,7 @@ def translate(d: Doc) -> int:
     pool = make_pool(print)
     for i in range(0, len(todo), 6):
         batch = {f["id"]: {"title": f["title"], "labels": sorted({s["text"] for s in f["spans"]})} for f in todo[i:i + 6]}
-        prompt = TPROMPT.replace("{product}", d.cfg.get("product") or d.cfg.get("title", "")).replace("{data}", json.dumps(batch, ensure_ascii=False))
+        prompt = (TPROMPT_PAPER if d.cfg.get("doc_type") == "paper" else TPROMPT).replace("{product}", d.cfg.get("product") or d.cfg.get("title", "")).replace("{data}", json.dumps(batch, ensure_ascii=False))
         for _ in range(3):
             res = ask(pool, "figure", prompt, d.models("figure"), log=print)
             if not res:
@@ -504,6 +528,26 @@ def load_trans(d: Doc) -> dict:
     return trans
 
 
+def _clip(page, r, pad: float = 2.0):
+    """圖的輸出範圍：四邊各多留 pad，但那一邊 pad 範圍內有圖外的文字（圖說、內文）就不多留。
+    He et al. 2016 圖 6 的圖說在圖下緣 0.02pt 處，多留 2pt 會切到半行圖說（2026-12-21）。"""
+    pm = _pymupdf()
+    out = pm.Rect(r.x0 - pad, r.y0 - pad, r.x1 + pad, r.y1 + pad)
+    for b in page.get_text("blocks"):
+        br = pm.Rect(b[:4])
+        if not b[4].strip() or br.is_empty or (br & r) == br or not br.intersects(out):
+            continue  # 空白區塊、整個在圖裡（圖中標籤）、離得遠的不管
+        if br.y0 >= r.y1 - 0.5:
+            out.y1 = min(out.y1, max(r.y1, br.y0 - 0.1))
+        elif br.y1 <= r.y0 + 0.5:
+            out.y0 = max(out.y0, min(r.y0, br.y1 + 0.1))
+        elif br.x0 >= r.x1 - 0.5:
+            out.x1 = min(out.x1, max(r.x1, br.x0 - 0.1))
+        elif br.x1 <= r.x0 + 0.5:
+            out.x0 = max(out.x0, min(r.x0, br.x1 + 0.1))
+    return out
+
+
 def render(d: Doc, dpi: int = 200) -> int:
     pm = _pymupdf()
     figs = json.loads((d.figs / "figs.json").read_text(encoding="utf-8"))
@@ -518,27 +562,28 @@ def render(d: Doc, dpi: int = 200) -> int:
         repl = []
         for f in flist:
             labels = trans.get(f["id"], {}).get("labels", {})
-            repl += [(pm.Rect(s["bbox"]), labels[s["text"]], s["size"], s["color"]) for s in f["spans"]
+            repl += [(pm.Rect(s["bbox"]), labels[s["text"]], s["size"], s["color"], s.get("rot", 0)) for s in f["spans"]
                      if labels.get(s["text"]) and labels[s["text"]] != s["text"]]
         if repl and font:
             for r, *_ in repl:
                 page.add_redact_annot(r, fill=False)
             page.apply_redactions(images=pm.PDF_REDACT_IMAGE_NONE, graphics=pm.PDF_REDACT_LINE_ART_NONE)
-            for r, zh, size, color in repl:
+            for r, zh, size, color, rot in repl:
                 rgb = tuple(((color >> k) & 255) / 255 for k in (16, 8, 0))
                 placed = False
                 for pad in (1, 6, 14):
-                    box = pm.Rect(r.x0 - pad, r.y0 - 1.5, r.x1 + pad, r.y1 + 1.5)
+                    # 直排標籤：沿文字方向（直向）放寬
+                    box = pm.Rect(r.x0 - 1.5, r.y0 - pad, r.x1 + 1.5, r.y1 + pad) if rot else pm.Rect(r.x0 - pad, r.y0 - 1.5, r.x1 + pad, r.y1 + 1.5)
                     fs = size
                     while fs >= size * 0.55 and not placed:
                         sh = page.new_shape()
-                        if sh.insert_textbox(box, zh, fontname="cjk", fontfile=str(font), fontsize=fs, color=rgb, align=1) >= 0:
+                        if sh.insert_textbox(box, zh, fontname="cjk", fontfile=str(font), fontsize=fs, color=rgb, align=1, rotate=rot) >= 0:
                             sh.commit()
                             placed = True
                         fs -= 0.25
                     if placed:
                         break
         for f in flist:
-            page.get_pixmap(dpi=dpi, clip=pm.Rect(f["rect"]) + (-2, -2, 2, 2)).save(d.figs / f"fig_{f['id']}.png")
+            page.get_pixmap(dpi=dpi, clip=_clip(page, pm.Rect(f["rect"]))).save(d.figs / f"fig_{f['id']}.png")
     print(f"[圖] 輸出 {len(figs)} 張到 {d.figs}")
     return 0

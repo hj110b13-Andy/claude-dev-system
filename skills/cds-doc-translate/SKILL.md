@@ -1,6 +1,6 @@
 ---
 name: cds-doc-translate
-description: 使用者要把英文 PDF（規格書、datasheet、技術手冊）翻成繁體中文，且要「依上下文整理語意」而非直譯、排版接近原書時使用：跑 tools/doctrans.py（Gemini 免費方案）。
+description: 使用者要把英文 PDF（規格書、datasheet、技術手冊、學術論文）翻成繁體中文，且要「依上下文整理語意」而非直譯、排版接近原書時使用：跑 tools/doctrans.py（Gemini 免費方案）。
 ---
 
 # cds-doc-translate：規格書繁中語意整理版
@@ -32,6 +32,17 @@ description: 使用者要把英文 PDF（規格書、datasheet、技術手冊）
 - 排版：表名在表格第一列或沒空行 → 整欄或整張表消失（fix_tables）；LaTeX `\_`、`\sim`、`$|x|$` 切錯欄（clean_latex 在 fix_tables 前）；分組列橫跨整列。
 - 檢查兩道都要：verify 抓到「175-186 寫成 17-186」；只有 review 抓得到「Tray 譯成管裝」這類數字沒變的意思錯。bit 與 byte 分開比對。
 - 回答使用者「內容都正確嗎」時照實說：自動比對只保證數字／編號，語意要靠審閱，設計時用到的章節對照原文。
+
+## 學術論文（2026-12-21 實測 He et al. 2016 ResNet，arXiv:1512.03385，CVPR 雙欄 12 頁）
+
+- `init` 看到獨立一行的「Abstract」與「References」就判定是論文，在 `doctrans.json` 寫 `doc_type: "paper"`：正文改用論文版提示詞（學術譯者角色、術語表 residual＝殘差、shortcut＝捷徑連接、error＝錯誤率、dataset＝資料集；引用編號照原文；只有原文段落真的有參考文獻清單才照英文列出），圖標籤改用論文版（座標軸、圖例要翻，模型名稱與層規格保留）。
+- **雙欄論文不能用 markitdown**：左右欄逐行交錯、單字間空格不見、被誤判成表格（「1.Introduction unsurprising) and then degrades」）。`init` 遇到「雙欄＋論文」改用 `doctrans_lib/columns.py` 依欄位擷取（同頁以跨欄區塊為界、先左欄後右欄；粗體短標題自成一段；連字 ﬁ→fi）。雙欄**規格書**（ADI ADXL345）仍用 markitdown，暫存器表要靠它的表格結構。
+- 首頁標題：arXiv 左側直排浮水印字比標題大 → 只看水平文字；標題 4 個字以上、第一個字沒數字 → 整行當標題，不換成圖裡像型號的字（「CIFAR-10」）。
+- 名作論文 Gemini 認得原文：亂掉的擷取文字也能翻得通順（靠記憶），偶爾回 `finishReason=RECITATION`（工具自動換下一個模型）。**譯文通順不代表擷取正確**，`init` 後先看 `source/source_en.md` 是不是依閱讀順序。
+- 提示詞實測過的坑：規格書版讓 error 譯成「誤差」31 次、「錯誤率」25 次、出現「數據集」；寫「參考文獻保留原文」後 Gemini 在三段內文後憑記憶附上引用文獻（已改成「原文段落沒有清單就不可自行補上」）。同一詞多種譯法（COCO segmentation 譯成「分割／實例分割／影像分割」）要全文搜尋統一，審閱模型也會自己加修飾語（「語意分割」→「實例分割」），以原文為準。
+- 圖：直排軸名（「training error (%)」）照原方向翻；刻度數字不和旁邊或上下的軸名併成一個標籤；輸出圖片時那一邊緊貼圖說就不多留邊界（圖 6 圖說距圖下緣 0.02pt）。flash-lite 譯圖標籤前後不一致（同一份兩次結果不同），固定用詞寫進 `fig_fixes.labels`。
+- verify 偏規格書（單位、十六進位、暫存器）：論文另外比對原文所有小數是否都在譯文（221 種全在；「1.28 million」→「128 萬」要人工認）。額度用完時後段只能由 flash-lite 審閱、回報「0 問題」不可盡信，核心章節自己對照原文讀。
+- 已知小瑕疵：表格第一欄偶爾各列對齊不一（置中／靠左混用），不影響內容。
 
 ## 支援的廠牌格式（2026-12-07 實測 Microchip KSZ8863、TI LM317／TPS54331、ST STM32F103C8／LD1117、ADI ADXL345、NXP PCA9685、Infineon TLE4964-2K、Renesas RL78/I1D、Renesas（原 Intersil）ISL29125、onsemi NCP1117／LM358、Microchip（原 Atmel）ATtiny25/45/85／AT24C256C）
 

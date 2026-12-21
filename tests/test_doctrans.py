@@ -320,3 +320,93 @@ class CheckEnv(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(__import__("importlib").util.find_spec("pymupdf"), "需要 pymupdf")
+class TwoColumnPaper(unittest.TestCase):
+    """2026-12-21 He et al. 2016（arXiv:1512.03385）雙欄論文：markitdown 左右欄逐行交錯、arXiv 直排浮水印被當標題、圖中「CIFAR-10」被當型號。"""
+
+    def _paper(self, td: str, paper: bool = True) -> Path:
+        import pymupdf
+        pdf = Path(td) / "paper.pdf"
+        d = pymupdf.open()
+        for pno in range(3):
+            pg = d.new_page()  # 595 x 842
+            if pno == 0:
+                pg.insert_text((20, 700), "arXiv:1512.03385v1 [cs.CV] 10 Dec 2015", fontsize=20, rotate=90)
+                pg.insert_text((120, 60), "Deep Residual Learning for Image Recognition", fontname="hebo", fontsize=14)
+                pg.insert_text((60, 90), "CIFAR-10", fontsize=9)
+                if paper:
+                    pg.insert_text((60, 105), "Abstract", fontname="hebo", fontsize=11)
+            if pno == 2 and paper:
+                pg.insert_text((310, 600), "References", fontname="hebo", fontsize=11)
+            pg.insert_text((50, 120), f"{pno + 1}. Section Heading", fontname="hebo", fontsize=12)
+            left = "Left column sentence with a plain wording that should read naturally and keep spaces between words. " * 3
+            right = "Right column sentence that must come after the whole left column in reading order for translation. " * 3
+            pg.insert_textbox(pymupdf.Rect(50, 140, 285, 560), left, fontsize=9)
+            pg.insert_textbox(pymupdf.Rect(310, 140, 545, 560), right, fontsize=9)
+        d.save(pdf)
+        return pdf
+
+    def test_detect_and_extract_in_reading_order(self):
+        import pymupdf
+        from doctrans_lib import columns
+        with tempfile.TemporaryDirectory() as td, pymupdf.open(self._paper(td)) as d:
+            self.assertTrue(columns.use_columns(d))
+            text = columns.extract(d)
+        self.assertNotIn("arXiv:1512", text)                      # 直排浮水印不進原文
+        self.assertEqual("speciﬁc ﬂow".translate(columns.LIGATURES), "specific flow")  # LaTeX 連字（測試字型寫不出 ﬁ，直接測轉換表）
+        self.assertIn("\n\n1. Section Heading\n\n", text)         # 章標題獨立成行，chapter_heads 才抓得到
+        p1 = text.split("2. Section Heading")[0]
+        self.assertLess(p1.rfind("Left column"), p1.find("Right column"))  # 先讀完左欄再讀右欄
+
+    def test_two_column_datasheet_keeps_markitdown(self):
+        # ADXL345（ADI）也是雙欄，但暫存器表要靠 markitdown 的表格結構 → 沒有 Abstract／References 就不改用欄位擷取
+        import pymupdf
+        from doctrans_lib import columns
+        with tempfile.TemporaryDirectory() as td, pymupdf.open(self._paper(td, paper=False)) as d:
+            self.assertTrue(columns.is_two_column(d))
+            self.assertFalse(columns.use_columns(d))
+
+    def test_single_column_not_two_column(self):
+        import pymupdf
+        from doctrans_lib import columns
+        d = pymupdf.open()
+        pg = d.new_page()
+        pg.insert_textbox(pymupdf.Rect(50, 50, 545, 800), "A full width datasheet paragraph that spans the page. " * 60, fontsize=9)
+        self.assertFalse(columns.is_two_column(d))
+
+    def test_title_is_paper_title_not_watermark_or_partlike_label(self):
+        import doctrans
+        with tempfile.TemporaryDirectory() as td:
+            meta = doctrans.pdf_meta(self._paper(td))
+        self.assertEqual(meta["title"], "Deep Residual Learning for Image Recognition")
+
+
+class PaperMode(unittest.TestCase):
+    """2026-12-21 He et al. 2016：規格書版提示詞讓 error 譯成「誤差」31 次、「錯誤率」25 次、參考文獻整段省略、圖標籤全留英文。"""
+
+    def test_paper_prompt_replaces_datasheet_rules(self):
+        from doctrans_lib import translate
+        c = {"region": "第 1 章 Introduction", "text": "Deep networks"}
+        paper = translate.prompt_for(type("D", (), {"cfg": {"doc_type": "paper", "product": "X"}})(), c)
+        sheet = translate.prompt_for(type("D", (), {"cfg": {"product": "KSZ8863"}})(), c)
+        self.assertIn("學術譯者", paper)
+        self.assertIn("參考文獻", paper)
+        self.assertIn("錯誤率", paper)
+        self.assertNotIn("暫存器位址", paper)
+        self.assertIn("暫存器", sheet)
+        self.assertNotIn("學術譯者", sheet)
+
+    @unittest.skipUnless(__import__("importlib").util.find_spec("pymupdf"), "需要 pymupdf")
+    def test_clip_stops_at_caption_touching_figure(self):
+        import pymupdf
+        d = pymupdf.open()
+        pg = d.new_page()
+        pg.draw_rect(pymupdf.Rect(100, 50, 400, 160), color=(0, 0, 0))
+        pg.insert_text((100, 172), "Figure 6. Training on CIFAR-10.", fontsize=9)
+        cap_top = min(b[1] for b in pg.get_text("blocks") if b[4].startswith("Figure"))
+        rect = pymupdf.Rect(99, 49, 401, cap_top - 0.02)  # 圖說緊貼圖下緣（實測差 0.02pt）
+        clip = figures._clip(pg, rect)
+        self.assertLessEqual(clip.y1, cap_top)       # 不切到圖說
+        self.assertAlmostEqual(clip.y0, rect.y0 - 2)  # 上方沒有文字照常多留 2pt

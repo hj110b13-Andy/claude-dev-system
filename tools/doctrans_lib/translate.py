@@ -29,8 +29,24 @@ PROMPT = """你是資深硬體工程師兼技術譯者。以下是 {product} 規
 >>>"""
 
 
+# 學術論文（doctrans.json 的 doc_type＝paper，init 依「Abstract＋References」判定）：角色、術語表、參考文獻的處理和規格書不同。
+# 2026-12-21 He et al. 2016 用規格書版翻譯：error 譯成「誤差」31 次、「錯誤率」25 次，出現大陸用語「數據集」，參考文獻清單整段被省略。
+PAPER_RULES = {
+    "你是資深硬體工程師兼技術譯者。以下是 {product} 規格書的一段英文原文": "你是深度學習研究者兼學術譯者。以下是論文《{product}》的一段英文原文",
+    "2. 專有名詞用台灣業界慣用說法；常見縮寫（PHY、MAC、MII、SPI、I2C、VLAN、EEPROM…）保留原文。同一名詞全文一致：port＝埠、register＝暫存器、default＝預設值、reserved＝保留、strapping＝開機腳位設定、byte＝位元組、bit＝位元（兩者不可混用）。":
+        "2. 專有名詞用台灣學界慣用說法，首次出現附英文；常見縮寫（CNN、SGD、BN、ReLU、FLOPs、mAP、VGG）保留原文。同一名詞全文一致：residual＝殘差、shortcut connection＝捷徑連接、identity mapping＝恆等映射、plain network＝一般網路（plain）、degradation＝退化、error（分類結果）＝錯誤率、training／test error＝訓練／測試錯誤率、layer＝層、block＝區塊、bottleneck＝瓶頸、projection＝投影、feature map＝特徵圖、dataset＝資料集（不可寫「數據集」）。",
+    "3. 數字、單位、腳位名稱與編號、暫存器位址與位元、時序參數一律照原文": "3. 數字、單位、公式符號、表格數值、引用編號（[13]、[41, 44]）一律照原文",
+    "7. 目錄頁、頁尾、版權宣告、銷售據點等純排版內容可精簡；": "7. 頁尾、頁碼等純排版內容可省略；只有這段原文裡真的出現參考文獻清單（References 標題與其後的編號條目）時，才照原文英文列出、不翻譯，標題寫成「## 參考文獻（References）」；原文段落沒有清單就不可自行補上（Gemini 曾在三段內文後憑記憶附上引用的文獻，2026-12-21）；",
+}
+
+
 def prompt_for(doc: Doc, c: dict) -> str:
-    return PROMPT.format(product=doc.cfg.get("product") or doc.cfg.get("title", "晶片"), region=c["region"], text=c["text"])
+    tpl = PROMPT
+    if doc.cfg.get("doc_type") == "paper":
+        for k, v in PAPER_RULES.items():
+            assert k in tpl, k  # 規格書版提示詞改了措辭就要同步改這裡
+            tpl = tpl.replace(k, v)
+    return tpl.format(product=doc.cfg.get("product") or doc.cfg.get("title", "晶片"), region=c["region"], text=c["text"])
 
 
 def write_chunk(doc: Doc, c: dict, model: str, text: str) -> None:

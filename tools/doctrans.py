@@ -52,8 +52,20 @@ def init(a) -> int:
     (root / "source").mkdir(parents=True, exist_ok=True)
     pdf = Path(a.pdf).resolve()
     src = root / "source" / "source_en.md"
-    # -X utf8：不加的話 Windows 會用系統碼頁（cp950）寫檔（2026-12-03 實際踩到）
-    subprocess.run([sys.executable, "-X", "utf8", "-m", "markitdown", str(pdf), "-o", str(src)], check=True)
+    two_col = paper = False
+    try:  # 雙欄學術論文：markitdown 會左右欄逐行交錯 → 改用依欄位順序擷取（doctrans_lib/columns.py；雙欄規格書仍用 markitdown 保留表格）
+        import pymupdf
+        from doctrans_lib import columns
+        with pymupdf.open(pdf) as d:
+            paper = columns.is_paper(d)
+            two_col = paper and columns.is_two_column(d)
+            if two_col:
+                src.write_text(columns.extract(d), encoding="utf-8")
+    except ImportError:
+        pass
+    if not two_col:
+        # -X utf8：不加的話 Windows 會用系統碼頁（cp950）寫檔（2026-12-03 實際踩到）
+        subprocess.run([sys.executable, "-X", "utf8", "-m", "markitdown", str(pdf), "-o", str(src)], check=True)
     lines = src.read_text(encoding="utf-8").splitlines()
     text = "\n".join(lines)
     meta = pdf_meta(pdf)
@@ -89,6 +101,8 @@ def init(a) -> int:
            # 圖大多沒有圖說（Renesas 時序圖只有一行標題）→ figures 另外找沒圖說的圖
            "fig_uncaptioned": meta.get("captions", 99) < meta.get("pages", 50) / 10,
            "regions": auto_regions(lines, heads=heads), "fig_fixes": {"labels": {}, "titles": {}, "words": []}}
+    if paper:  # 學術論文：圖標籤用論文版提示詞（座標軸、圖例要翻）
+        cfg["doc_type"] = "paper"
     (root / "doctrans.json").write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"[init] {root / 'doctrans.json'}：型號 {title}｜文件 {doc_id or '（未偵測到）'}｜{cfg['page_size']}｜{len(cfg['regions'])} 區"
           f"｜頁首頁尾 {len(cfg['noise_lines'])} 種")
@@ -108,21 +122,28 @@ def pdf_meta(pdf: Path) -> dict:
     d = pymupdf.open(pdf)
     p0 = d[0]
     # 字級大的優先；同字級依出現位置（onsemi 首頁「NCP1117, NCP1117I,」與「NCV1117」同為 18pt，要取先出現的）
+    # 只看水平文字：arXiv 論文左側的直排浮水印「arXiv:1512.03385v1 [cs.CV] 10 Dec 2015」字比標題大（2026-12-21）
     spans = [(s["size"], s["text"].strip()) for s in sorted(
-        (s for b in p0.get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"] if s["text"].strip()),
+        (s for b in p0.get_text("dict")["blocks"] for l in b.get("lines", []) if abs(l["dir"][1]) < 1e-3
+         for s in l["spans"] if s["text"].strip()),
         key=lambda s: (-round(s["size"], 1), s["bbox"][1], s["bbox"][0]))]
     from doctrans_lib.common import CAP_FIG, DOT_LEADER
     out: dict = {"pages": d.page_count, "toc": d.get_toc(),
                  "captions": len({b[4].split()[1] for p in d for b in p.get_text("blocks") if CAP_FIG.match(b[4].strip()) and not DOT_LEADER.search(b[4])})}
     # 型號要像料號（有英文也有數字、至少 4 字）：ADI 首頁最大字是量程單位「g」（±16 g），不能直接取最大字
     partlike = [x for x in spans if re.match(r"^[A-Z][A-Za-z0-9/\-]*\d[A-Za-z0-9/\-]*", x[1]) and len(x[1].split()[0]) >= 4]
-    if partlike and partlike[0][0] >= spans[0][0] - 8:
+    # 最大字是 4 個字以上、第一個字沒有數字的標題（論文「Deep Residual Learning for Image Recognition」）就不換成像型號的字
+    # （否則會取到圖裡的「CIFAR-10」，2026-12-21）
+    doc_title = bool(spans) and len(spans[0][1].split()) >= 4 and not re.search(r"\d", spans[0][1].split()[0])
+    if partlike and partlike[0][0] >= spans[0][0] - 8 and not doc_title:
         spans = partlike + [x for x in spans if x not in partlike]
     if spans:
         big = spans[0][1]
         if re.match(r"^[A-Z0-9][A-Za-z0-9/\-]{3,},", big):  # 「NCP1117, NCP1117I,」多個型號並列 → 取第一個
             big = big.split(",")[0]
         m = re.match(r"^([A-Z0-9][A-Za-z0-9/\-]{3,}(?:/[A-Za-z0-9\-]+)*)\s+(.+)$", big)
+        if m and not re.search(r"\d", m.group(1)):  # 第一個字不像型號（論文標題「Deep Residual Learning …」）→ 整行當標題
+            m = None
         out["title"], sub = (m.group(1), m.group(2)) if m else (big, "")
         if not sub:
             # 副標＝首頁上方 1/4、字級 ≥12.5、不是型號也不是章標題的各行，依位置接起來
@@ -146,6 +167,7 @@ def pdf_meta(pdf: Path) -> dict:
     xe = [b[2] for p in list(d)[1:6] for b in p.get_text("blocks") if len(b[4]) > 80]
     if xs and xe:
         out["content_width"] = round(sorted(xe)[len(xe) * 9 // 10] - sorted(xs)[len(xs) // 10])
+    d.close()  # 不關的話 Windows 上 PDF 一直被占用（刪不掉、測試的暫存資料夾清不掉）
     return out
 
 
