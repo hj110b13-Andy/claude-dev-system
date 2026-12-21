@@ -141,8 +141,34 @@ def md_to_html(txt: str) -> str:
             return f'<tr><td colspan="{len(cells)}" class="grp">{cells[0]}</td></tr>'
         return m.group(0)
     out = re.sub(r"<tr>\s*(?:<td[^>]*>.*?</td>\s*)+</tr>", span_row, out, flags=re.S)
-    return re.sub(r"<td([^>]*)>(.*?)</td>", lambda m: (f'<td{m.group(1)} class="c">{m.group(2)}</td>'
-                  if len(re.sub(r"<[^>]+>", "", m.group(2)).strip()) <= 14 and "class=" not in m.group(1) else m.group(0)), out, flags=re.S)
+    return re.sub(r"<table>.*?</table>", center_columns, out, flags=re.S)
+
+
+def center_columns(m: re.Match) -> str:
+    """整欄一起決定對齊：該欄每一格都在 14 字以內才整欄置中，否則整欄靠左。
+    以前逐格判斷，同一欄短的置中、長的靠左（He et al. 2016 表 6 第一欄「ResNet-20」置中、「Highway [42, 43]」靠左，2026-12-21）。
+    橫跨整列的分組列（class="grp"）不參與計算。"""
+    table = m.group(0)
+    plain = lambda c: len(re.sub(r"<[^>]+>", "", c).strip())
+    rows = [re.findall(r"<td([^>]*)>(.*?)</td>", r, flags=re.S) for r in re.findall(r"<tr>(.*?)</tr>", table, flags=re.S)]
+    width: dict[int, int] = {}
+    for cells in rows:
+        if any("class=" in attrs for attrs, _ in cells):
+            continue
+        for k, (_, c) in enumerate(cells):
+            width[k] = max(width.get(k, 0), plain(c))
+
+    def row(rm: re.Match) -> str:
+        k = -1
+
+        def cell(cm: re.Match) -> str:
+            nonlocal k
+            k += 1
+            if "class=" in cm.group(1) or width.get(k, 99) > 14:
+                return cm.group(0)
+            return f'<td{cm.group(1)} class="c">{cm.group(2)}</td>'
+        return re.sub(r"<td([^>]*)>(.*?)</td>", cell, rm.group(0), flags=re.S)
+    return re.sub(r"<tr>.*?</tr>", row, table, flags=re.S)
 
 
 def table_cells(txt: str) -> list[str]:

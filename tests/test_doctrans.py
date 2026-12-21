@@ -410,3 +410,23 @@ class PaperMode(unittest.TestCase):
         clip = figures._clip(pg, rect)
         self.assertLessEqual(clip.y1, cap_top)       # 不切到圖說
         self.assertAlmostEqual(clip.y0, rect.y0 - 2)  # 上方沒有文字照常多留 2pt
+
+
+@unittest.skipUnless(__import__("importlib").util.find_spec("markdown"), "需要 markdown")
+class TableAlign(unittest.TestCase):
+    """2026-12-21 He et al. 2016 表 6：逐格判斷置中，第一欄「ResNet-20」置中、「Highway [42, 43]」靠左，同一欄對齊不一。"""
+
+    def test_alignment_decided_per_column(self):
+        import re
+        md = ("| 方法 | 錯誤率 (%) | 層數 |\n| --- | --- | --- |\n| Highway [42, 43] | 7.54 (7.72 ± 0.16) | 19 |\n"
+              "| ResNet-20 | 8.75 | 20 |\n| 第 1 組 |  |  |\n")
+        html = makepdf.md_to_html(md)
+        rows = [re.findall(r"<td([^>]*)>(.*?)</td>", r, flags=re.S) for r in re.findall(r"<tr>(.*?)</tr>", html, flags=re.S)]
+        body = [r for r in rows if r and 'grp' not in r[0][0]]
+        for col in range(3):
+            centered = {('class="c"' in r[col][0]) for r in body}
+            self.assertEqual(len(centered), 1, f"第 {col + 1} 欄對齊不一致")
+        self.assertNotIn('class="c"', body[0][0][0])  # 第一欄有長字串 → 整欄靠左
+        self.assertNotIn('class="c"', body[0][1][0])  # 錯誤率欄有「7.54 (7.72 ± 0.16)」→ 整欄靠左
+        self.assertIn('class="c"', body[0][2][0])     # 層數欄都短 → 整欄置中
+        self.assertTrue(any('class="grp"' in r[0][0] for r in rows if r))  # 分組列照舊橫跨整列
