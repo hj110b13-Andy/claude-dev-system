@@ -2,6 +2,15 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.58.0（2026-12-22）
+
+使用者：「影片工具抓 YouTube，你在試試看，實際查證，不要別人寫甚麼你就相信，總會有辦法解決。」——同一支探測腳本在三處各跑一次：家用網路全部正常；Oracle 東京、Modal（Azure 阿姆斯特丹）只有搜尋可用，影片資訊、字幕、下載都回「Sign in to confirm you're not a bot」。
+
+- video.py `transcript`：YouTube 擋 IP 時自動改用 Gemini API 讀公開 YouTube 網址（由 Google 讀影片，與本機 IP 無關；不繞 bot check、不用 cookies、不換 IP）。每 30 秒一段各問一次：一次問 2 分鐘只涵蓋 75%、時間最多偏 23 秒；分 30 秒後涵蓋 97.6%、正確 97.4%（aircAruvnKk 前 2 分鐘對英文字幕逐字比對，gemini-3.5-flash-lite）。
+- 每段結果存 `gemini_seg/`，額度用完或中斷後重跑只補沒做的段；最多轉 60 分鐘（自訂上限，`video.json` 的 `geminiTranscriptMaxMinutes`）。影片長度用 Data API，沒金鑰用搜尋清單。需要 `gemini` 金鑰。
+- 被擋的錯誤改成 `YouTubeBlocked`（SystemExit，退出碼仍是 3），`info`／`frames`／`download` 行為不變，訊息多列不受影響的指令。
+- 實測：Oracle 東京主機跑 `transcript jNQXAC9IVRw` 與 `--grep` 成功。測試 `tests/test_video_blocked.py` 4 項。
+
 ## 0.57.0（2026-12-22）
 
 使用者：「再逐頁確認一次中文譯本有沒有問題」「並根原文比較」「要我把『逐段英中對照』和『拆字、公式缺字檢查』加進全域翻譯流程，並發布新版（含 exe）嗎？要」——v0.56.0 的程式檢查全過，逐段讀 143 段仍找到約 35 處要改（含譯錯 3 類）。

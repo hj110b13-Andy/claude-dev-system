@@ -37,6 +37,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -66,6 +67,8 @@ DEFAULTS = {
     "sleepBetweenRequests": 1,
     "autoCleanMediaDays": 7,
     "autoCleanAllDays": 30,
+    "geminiSegmentSeconds": 30,
+    "geminiTranscriptMaxMinutes": 60,
     "jsRuntimeMin": {"deno": "2.3.0", "node": "22.0.0"},  # 讀不到 video.json 時的後備，正式值在 config/video.json
 }
 
@@ -270,10 +273,16 @@ def need_ytdlp():
         die("缺 yt-dlp：`py -3 installer/install.py update --with-video` 或 `py -3 -m pip install \"yt-dlp[default,curl-cffi]\"`")
 
 
+class YouTubeBlocked(SystemExit):
+    """YouTube 擋了這個 IP。繼承 SystemExit：沒接住的指令照舊以退出碼 3 結束；transcript 會接住並改走 Gemini。"""
+
+
 def _ydl_error(e: Exception) -> None:
     s = str(e)
     if "Sign in to confirm" in s or "LOGIN_REQUIRED" in s or "429" in s:
-        die("YouTube 擋了這個 IP（bot check／429）。等幾分鐘再試、不要批量重試；雲端或 VPN IP 會被擋，家用網路通常正常。原文：" + s[:200], 3)
+        warn("YouTube 擋了這個 IP（bot check／429）。不要批量重試；雲端或 VPN IP 會被擋，家用網路通常正常。"
+             "不受影響的指令：transcript（自動改用 Gemini）、ask、search、stats。原文：" + s[:200])
+        raise YouTubeBlocked(3)
     if "Private video" in s or "This video is private" in s:
         die("私人影片，拿不到。", 3)
     if "Video unavailable" in s:
@@ -630,6 +639,72 @@ def write_transcript(d: Path, tag: str, segs: list[tuple[float, float, str]]) ->
     return p
 
 
+GEMINI_TRANSCRIBE = ("逐字轉錄這段影片裡說的每一句話，用影片原本的語言，不要翻譯、不要摘要、不要漏句。"
+                     "只輸出逐字稿文字，不要時間、不要說明；沒有人說話就只輸出（無語音）。")
+
+
+def _duration_without_page(vid: str) -> float | None:
+    """影片頁被擋時拿長度：有 youtube 金鑰走 Data API，否則用 yt-dlp 搜尋清單（2026-12-22 實測雲端 IP 搜尋沒被擋）。"""
+    if KEYS.get("youtube"):
+        try:
+            items = yt_api("videos", {"part": "contentDetails", "id": vid}).get("items") or []
+            m = re.fullmatch(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", items[0]["contentDetails"]["duration"]) if items else None
+            if m:
+                days, hours, mins, secs = (int(x or 0) for x in m.groups())
+                return float(days * 86400 + hours * 3600 + mins * 60 + secs) or None
+        except SystemExit:  # yt_api 金鑰都不能用時會結束程式；這裡只是查長度，改用搜尋清單
+            pass
+    try:
+        with need_ytdlp().YoutubeDL(ydl_opts({"extract_flat": True, "skip_download": True})) as y:
+            for e in y.extract_info(f"ytsearch10:{vid}", download=False).get("entries") or []:
+                if e.get("id") == vid and e.get("duration"):
+                    return float(e["duration"])
+    except Exception as e:  # noqa: BLE001
+        warn(f"搜尋清單查長度失敗（{type(e).__name__}）")
+    return None
+
+
+def gemini_transcript(src: str, duration: float | None = None) -> list[tuple[float, float, str]]:
+    """YouTube 擋 IP 時的逐字稿：Gemini API 直接讀公開 YouTube 網址（由 Google 讀影片，與本機 IP 無關），每段固定秒數各問一次。
+    一次問整段會漏句且時間越走越偏（2026-12-22 實測 2 分鐘：涵蓋 75%、最多偏 23 秒）；每段 30 秒涵蓋 97.6%、正確 97.4%，時間以段起點為準。
+    每段結果存 gemini_seg/，額度用完或中斷後重跑只補沒做完的段。"""
+    vid = youtube_id(src)
+    keys = KEYS.get("gemini") or []
+    if not keys:
+        die("YouTube 擋了這個 IP，改用 Gemini 讀影片需要 `gemini` 金鑰（設定視窗或 `install.py web --key gemini=…`）", 3)
+    duration = duration or _duration_without_page(vid)
+    if not duration:
+        die("YouTube 擋了這個 IP，也查不到影片長度，無法分段轉寫；改用 `ask 網址 \"問題\" --clip 起 迄`", 3)
+    step, cap = int(CFG["geminiSegmentSeconds"]), float(CFG["geminiTranscriptMaxMinutes"]) * 60
+    if duration > cap:
+        warn(f"影片 {hms(duration)}，只轉前 {hms(cap)}（video.json geminiTranscriptMaxMinutes；每段花 1 次 Gemini 額度）")
+        duration = cap
+    seg_dir = cache_dir(src) / "gemini_seg"
+    seg_dir.mkdir(exist_ok=True)
+
+    def one(start: int) -> tuple[float, float, str]:
+        end = min(start + step, int(duration + 0.999))
+        f = seg_dir / f"{start:06d}-{end:06d}.txt"
+        if not f.exists():
+            def build(_m: str, _key: str, _lim: int) -> dict:
+                part = {"file_data": {"file_uri": canonical(src)}, "video_metadata": {"start_offset": f"{start}s", "end_offset": f"{end}s"}}
+                return {"contents": [{"parts": [part, {"text": GEMINI_TRANSCRIBE}]}]}
+            text = gemini_pool.Pool(keys=keys, log=lambda *_: None).generate(build, profile="bulk")[0]
+            tmp = f.with_suffix(".part")
+            tmp.write_text(" ".join(text.split()), encoding="utf-8")
+            tmp.replace(f)
+        return float(start), float(end), f.read_text(encoding="utf-8")
+
+    starts = list(range(0, max(1, int(duration + 0.999)), step))
+    print(f"改用 Gemini 讀影片轉逐字稿：{len(starts)} 段，每段 {step} 秒", file=sys.stderr)
+    try:
+        with ThreadPoolExecutor(3) as ex:
+            segs = list(ex.map(one, starts))
+    except gemini_pool.Exhausted as e:
+        die(f"Gemini 額度用完，已完成 {len(list(seg_dir.glob('*.txt')))}/{len(starts)} 段；之後重跑同一指令會接著做。{e}", 3)
+    return [s for s in segs if s[2] and "（無語音）" not in s[2]]
+
+
 def get_transcript(src: str, prefer: list[str], asr: bool, model_size: str, lang: str | None, lang_explicit: bool = False) -> tuple[Path, str, str]:
     """回傳 (檔案, 來源標籤, 語言)。來源標籤：youtube_manual／youtube_auto／subs_manual／subs_auto／whisper-*。"""
     d = cache_dir(src)
@@ -640,8 +715,17 @@ def get_transcript(src: str, prefer: list[str], asr: bool, model_size: str, lang
         best = next((p for p in existing if "manual" in p.name), None) or next((p for p in existing if "whisper" in p.name), None) or existing[0]
         tag = best.name[len("transcript."):-4]
         return best, tag.rsplit(".", 1)[0], tag.rsplit(".", 1)[-1]
-    info = info_cached(src)
     vid = youtube_id(src) if is_url(src) else None
+    try:
+        return _transcript_direct(src, vid, d, prefer, asr, model_size, lang)
+    except YouTubeBlocked:
+        if not vid:
+            raise
+        return write_transcript(d, "gemini.auto", gemini_transcript(src)), "gemini", "auto"
+
+
+def _transcript_direct(src: str, vid: str | None, d: Path, prefer: list[str], asr: bool, model_size: str, lang: str | None) -> tuple[Path, str, str]:
+    info = info_cached(src)
     spoken = info.get("language")  # 上傳者標的影片語言（可能沒有）
     tracks = _yt_tracks(vid) if (vid and not asr) else None
     if tracks is not None:
@@ -985,7 +1069,8 @@ def cmd_transcript(a) -> int:
     p, tag, lang = get_transcript(a.src, prefer, a.asr, a.model, asr_lang, lang_explicit=bool(a.lang))
     lines = p.read_text(encoding="utf-8").splitlines()
     kind = {"youtube_manual": "YouTube 手動字幕", "youtube_auto": "YouTube 自動字幕（機器產生，可能有錯）", "subs_manual": "站方字幕",
-            "subs_auto": "站方自動字幕（機器產生，可能有錯）"}.get(tag, f"本機語音辨識 {tag}（機器產生，專有名詞可能錯）")
+            "subs_auto": "站方自動字幕（機器產生，可能有錯）",
+            "gemini": f"Gemini 看影片轉寫（機器產生；時間是每 {CFG['geminiSegmentSeconds']} 秒一段的起點，不是精確時間）"}.get(tag, f"本機語音辨識 {tag}（機器產生，專有名詞可能錯）")
     print(f"來源：{kind}；語言：{lang}；共 {len(lines)} 行；檔案：{p}")
     base = canonical(a.src) if youtube_id(a.src) else None
     if a.grep:

@@ -32,5 +32,8 @@
   "downloadDir": "",
   "sleepBetweenRequests": 1,
   "autoCleanMediaDays": 7,
-  "autoCleanAllDays": 30
+  "autoCleanAllDays": 30,
+  "geminiSegmentSeconds": 30,
+  "geminiTranscriptMaxMinutes": 60,
+  "$geminiTranscript": "YouTube 擋 IP（雲端主機）時 transcript 改用 Gemini 讀影片：每段秒數（30 秒為 2026-12-22 實測值）、最多轉幾分鐘（自訂上限，避免一支長片用光每日額度；60 分鐘＝120 次請求）"
 }

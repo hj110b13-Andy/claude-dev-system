@@ -81,7 +81,7 @@ $V clean --media-only                          # 刪快取裡的影音檔、留�
 
 - 不裝第三方 YouTube MCP：都是本機常駐程序＋各自依賴，底層同樣是 yt-dlp；單檔 CLI 沒有背景程序、跨裝置只要 pip。
 - 分析用途不保存影片（快取自動清）；`download` 只在使用者明說存檔時用，且只供個人使用。
-- 不繞 YouTube 的 bot check：被擋（429／「Sign in to confirm you're not a bot」）就停，不換 IP、不塞 cookies。家用網路正常，雲端或 VPN IP 會被擋。
+- 不繞 YouTube 的 bot check：被擋（429／「Sign in to confirm you're not a bot」）就停，不換 IP、不塞 cookies。家用網路正常，雲端或 VPN IP 會被擋；`transcript` 被擋時自動改用 Gemini 讀影片（0.58.0，每 30 秒一段，需 `gemini` 金鑰），`ask`、`search`、`stats` 不受影響，`info`、`frames`、`download` 在雲端不能用。
 
 ## 故障排除
 
