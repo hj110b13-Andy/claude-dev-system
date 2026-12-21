@@ -1486,6 +1486,7 @@ class App:
         w.title("功能總覽")
         w.configure(bg=BG)
         w.geometry("1100x700")
+        w.minsize(700, 400)
         head = ttk.Frame(w, padding=(14, 12, 14, 6), style="Page.TFrame")
         head.pack(fill="x")
         ttk.Label(head, text=title or "功能總覽", font=(base_font_name(), 13, "bold"), foreground="#1e3a8a", style="Page.TLabel").pack(side="left")
@@ -1518,10 +1519,14 @@ class App:
         grid.grid_columnconfigure(0, minsize=widths[0])
         grid.grid_columnconfigure(1, minsize=widths[1])
         grid.grid_columnconfigure(2, weight=1)
+        # 版本、類型兩欄的實際寬度要量：螢幕縮放 150% 時「類型」欄要 164px，寫死 120 會讓內容欄每行右邊被截掉
+        cells = grid.winfo_children()
+        side = [max([widths[c]] + [x.winfo_reqwidth() for x in cells if int(x.grid_info()["column"]) == c]) for c in (0, 1)]
+        extra = 2 * sum(int(str(content[0].cget(k))) for k in ("padx", "borderwidth", "highlightthickness"))
 
         def resize(e):
             cv.itemconfigure(win, width=e.width)
-            wrap = max(200, e.width - sum(widths) - 40)
+            wrap = gm.whats_new_wrap(e.width, side, extra)
             for lab in content:
                 lab.configure(wraplength=wrap)
         cv.bind("<Configure>", resize)

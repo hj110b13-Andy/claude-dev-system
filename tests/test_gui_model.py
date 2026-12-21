@@ -743,6 +743,11 @@ class WhatsNew(unittest.TestCase):
         self.assertEqual(rows[0], ("0.2.0", "工具", "新工具 x.py"))
         self.assertEqual([r[0] for r in rows], ["0.2.0", "0.1.0～0.1.9"])  # 只讀第一張表
 
+    def test_wrap_never_wider_than_content_column(self):
+        # 2026-12-21 150% 縮放實測：畫布 1057、版本欄 156、類型欄 164；舊算法得 747，內容欄只有 737（還要扣內距）→ 每行右邊被截
+        for total in (717, 1057, 1457):
+            self.assertLessEqual(gm.whats_new_wrap(total, [156, 164], 24) + 24, total - 156 - 164)
+
     def test_missing_file(self):
         self.assertEqual(gm.read_whats_new(REPO / "no-such-dir"), ("", []))
 

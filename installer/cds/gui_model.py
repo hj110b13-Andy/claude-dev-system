@@ -915,6 +915,11 @@ def parse_whats_new(text: str) -> tuple[str, list[tuple[str, str, str]]]:
     return title, rows
 
 
+def whats_new_wrap(total: int, side: list[int], extra: int) -> int:
+    """功能總覽內容欄的換行寬度＝畫布寬－左邊兩欄實際寬度－標籤自己的內距與邊框；多算 1px 右邊的字就會被截掉。"""
+    return max(120, total - sum(side) - extra)
+
+
 def read_whats_new(repo: Path = REPO) -> tuple[str, list[tuple[str, str, str]]]:
     """讀來源（原始碼、exe 內建或「檢查更新」下載的 app/）的功能總覽；沒有檔就回 ("", [])。"""
     try:
