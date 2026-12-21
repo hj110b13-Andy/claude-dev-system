@@ -1,4 +1,4 @@
-"""0.58.0 兩道關卡（tools/gate.py）：動手前確認、回答檢查、VS Code 啟動小程式。模型一律用假的，不連網。"""
+"""0.59.0 兩道關卡（tools/gate.py）：動手前確認、回答檢查、VS Code 啟動小程式。模型一律用假的，不連網。"""
 import json
 import os
 import subprocess

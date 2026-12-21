@@ -895,7 +895,7 @@ class SubagentReportGuard(unittest.TestCase):
             from cds import settings_ops
         finally:
             sys.path.pop(0)
-        m = "SubagentHandback|WebSearch|Edit|Write|NotebookEdit|Bash|PowerShell"  # 0.58.0：動手前確認
+        m = "SubagentHandback|WebSearch|Edit|Write|NotebookEdit|Bash|PowerShell"  # 0.59.0：動手前確認
         self.assertIn(("PreToolUse", m), settings_ops.HOOK_SPECS)
         s, _ = settings_ops.add_hooks({}, "py -3 x.py # claude-dev-system")
         self.assertEqual(s["hooks"]["PreToolUse"][0]["matcher"], m)

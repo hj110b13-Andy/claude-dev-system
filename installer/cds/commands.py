@@ -256,7 +256,7 @@ def usage_guard_enabled(lay: Layout) -> bool:
 
 
 def _vscode_wrapper(lay: Layout, python: str, setup: bool, log: list) -> None:
-    """0.58.0：VS Code 的啟動小程式（關掉逐字串流，回答檢查過才顯示）。只在裝到真正的 ~/.claude 時動 VS Code 設定；失敗只警告。"""
+    """0.59.0：VS Code 的啟動小程式（關掉逐字串流，回答檢查過才顯示）。只在裝到真正的 ~/.claude 時動 VS Code 設定；失敗只警告。"""
     tool = lay.payload / "tools" / "gate.py"
     if norm(lay.home) != norm(Path.home() / ".claude") or not tool.exists():
         return
