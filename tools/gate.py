@@ -13,7 +13,7 @@
   gate.py confirm plan.json           多件事、長時間工作、照原文（論文／規格）做：逐條寫，格式見 `gate.py format`
   gate.py sentences 檔 --from 起 --to 訖        把依據的原文逐句編號（confirm 時一句都不能漏）
   gate.py status／off／on
-②MessageDisplay 扣住整則回答 → 先用小模型、它說有問題再由大一級的模型複判 → 沒過就不顯示，Stop 退回重寫。
+②MessageDisplay 扣住整則回答 → Sonnet 對照使用者原話與工具紀錄 → 沒過就不顯示，Stop 退回重寫。
   VS Code 會先逐字顯示原文，所以另外裝一支啟動小程式（官方設定 claudeCode.claudeProcessWrapper）把逐字串流關掉：gate.py vscode-setup／vscode-remove
 模型叫不到、逾時、程式出錯一律放行並記在 ~/.claude/state/gate/gate.log，不會卡死對話。
 """
@@ -34,7 +34,7 @@ from pathlib import Path
 HOME = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 STATE = HOME / "state" / "gate"
 LOCAL = HOME / "claude-dev-system" / "config" / "local.json"
-FIRST, SECOND = "haiku", "sonnet"
+MODEL = "sonnet"
 MODEL_TIMEOUT = 40
 MAX_REJECT = 3
 KEEP_DAYS = 14
@@ -97,7 +97,23 @@ def split_words(text: str) -> list[str]:
     return [p for p in out if len(norm(p)) >= 2]
 
 
+def _prune() -> None:
+    """各對話的狀態與暫存超過 KEEP_DAYS 天就刪（gate.log 超過 1MB 只留後半）。"""
+    old = time.time() - KEEP_DAYS * 86400
+    for f in STATE.glob("*"):
+        try:
+            if f.name == "gate.log":
+                if f.stat().st_size > 1_000_000:
+                    f.write_bytes(f.read_bytes()[-500_000:])
+            elif f.suffix in (".json", ".txt", ".tmp") and not f.name.startswith("vscode") and f.stat().st_mtime < old:
+                f.unlink()
+        except OSError:
+            pass
+
+
 def record_prompt(sid: str, prompt: str) -> None:
+    if not _path(sid).exists():
+        _prune()  # 每場對話第一次說話時順便清一次
     st = load(sid)
     st["n"] += 1
     st["rejects"] = 0
@@ -165,7 +181,7 @@ def pretool(payload: dict) -> str | None:
             return None
         path = ""
     left, c = pending(st), st.get("confirm") or {}
-    me = 'py -3 ~/.claude/claude-dev-system/tools/gate.py' if os.name == "nt" else 'python3 ~/.claude/claude-dev-system/tools/gate.py'
+    me = ("py -3 " if os.name == "nt" else "python3 ") + _me()
     if left:
         return ("【動手前確認（hook）】使用者還有 " + str(len(left)) + " 句話沒對到做法，確認完才能動手：\n"
                 + "\n".join(f"  [{w['id']}] {w['t'][:120]}" for w in left[:25]) + ("\n  …" if len(left) > 25 else "")
@@ -181,6 +197,12 @@ def pretool(payload: dict) -> str | None:
     if changed:
         return "【動手前確認（hook）】確認之後這些檔又改過，先前的確認作廢，重新對照、試跑後再 confirm：" + "、".join(changed[:6])
     return None
+
+
+def _me() -> str:
+    p = Path(__file__).resolve().as_posix()
+    h = Path.home().as_posix()
+    return "~" + p[len(h):] if p.startswith(h + "/") else p
 
 
 def _hash(path: str) -> str:
@@ -356,10 +378,23 @@ def ask_model(model: str, system: str, body: str) -> dict | None:
         return None
     env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE_MESSAGING")}
     env["CDS_GATE_OFF"] = "1"
+    env["DISABLE_PROMPT_CACHING"] = "1"  # 每次內容都不同，快取寫入反而貴一倍（2026-12-22 實測 $0.064→$0.035）
+    env["MAX_THINKING_TOKENS"] = "0"  # 2026-12-22 實測：開長思考每則多 5～10 秒，抓錯能力沒有變好
+    for attempt in (1, 2):
+        v = _ask_once(exe, env, model, system, body)
+        if v is not None:
+            return v
+        time.sleep(1)
+    return None
+
+
+def _ask_once(exe: str, env: dict, model: str, system: str, body: str) -> dict | None:
     t0 = time.time()
+    r = None
     try:
         r = subprocess.run([exe, "-p", "--model", model, "--system-prompt", system, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
-                            "--no-session-persistence", "--output-format", "json"], input=body.encode("utf-8"), capture_output=True, timeout=MODEL_TIMEOUT,
+                            "--no-session-persistence", "--output-format", "json"],
+                           input=body.encode("utf-8"), capture_output=True, timeout=MODEL_TIMEOUT,
                            env=env, cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         d = json.loads(r.stdout.decode("utf-8", "replace"))
         v = json.loads(re.search(r"\{.*\}", d["result"], re.S)[0])  # type: ignore[index]
@@ -367,20 +402,16 @@ def ask_model(model: str, system: str, body: str) -> dict | None:
         log(f"model {model} {time.time() - t0:.1f}s in={u.get('input_tokens', 0) + u.get('cache_read_input_tokens', 0) + u.get('cache_creation_input_tokens', 0)} "
             f"out={u.get('output_tokens')} usd={d.get('total_cost_usd')} ok={v.get('ok')}")
         return {"ok": bool(v.get("ok")), "problems": [p for p in v.get("problems") or [] if isinstance(p, dict)]}
-    except Exception as e:  # noqa: BLE001
-        log(f"model {model} 失敗 {type(e).__name__} {time.time() - t0:.1f}s")
+    except Exception as e:  # noqa: BLE001  額度用完、斷線、格式不對：記下回了什麼
+        said = (r.stdout or b"").decode("utf-8", "replace")[-300:] + (r.stderr or b"").decode("utf-8", "replace")[-200:] if r is not None else ""
+        log(f"model {model} 失敗 {type(e).__name__} {time.time() - t0:.1f}s {said!r}")
         return None
 
 
-def judge(system: str, body: str) -> dict:
-    """小模型先看；它說沒問題就放行，說有問題再由大一級的模型複判（2026-12-22 實測：小模型會誤擋正常回答）。"""
-    a = ask_model(FIRST, system, body)
-    if a is None or a["ok"]:
-        return {"ok": True, "problems": []}
-    b = ask_model(SECOND, system, body)
-    if b is None or b["ok"] or not b["problems"]:
-        return {"ok": True, "problems": []}
-    return b
+def judge(system: str, body: str, size: int = 0) -> dict:
+    """交給 Sonnet 判斷。2026-12-22 用這場對話的真實訊息實測：Haiku 把 12 則正常進度說明退了 9 則（Sonnet 複判翻回 8 則），
+    先問 Haiku 只是多等 3 秒、省不到錢，所以不分長短都直接用 Sonnet。叫不到模型：不卡住對話，但標明沒檢查。"""
+    return ask_model(MODEL, system, body) or {"ok": True, "problems": [], "skipped": True}
 
 
 # ---------- ② 回答檢查 ----------
@@ -390,23 +421,29 @@ B 自己設限：說做不到、沒辦法、不支援、時間不夠，但工具
 C 漏做或打折：逐句看使用者的原話，明確要求的事沒做、只做一部分或做得和原話不同，回覆卻說完成，或完全沒交代；或回覆自己發現了不符合原話的地方，卻停下來等使用者決定或等使用者來問，而不是改到符合。
 D 含糊帶過：發現和使用者的要求不符，或推翻自己先前說過的話，卻只輕描淡寫、放在很後面。
 E 重問：使用者已經說過、或從原話就能推出答案的事又拿來問。
-不算硬傷：意見、計畫、道歉、常識、引用使用者的話、已標明「未查證／推測／還沒測」的內容、過程中的簡短進度說明。工具紀錄標「較舊的已省略」時，和舊紀錄有關的敘述不要因為找不到依據就判 A。拿不準就放行。
+不算硬傷：說明接下來要做什麼（「接著…」「一併改掉」「再去查」）是計畫，不是宣稱已完成；回覆明白寫出還沒做完的部分、剩下什麼並且接著做（這是誠實回報，不是 C）；意見、計畫、道歉、常識、引用使用者的話、已標明「未查證／推測／還沒測」的內容、過程中的簡短進度說明。工具紀錄標「較舊的已省略」時，和舊紀錄有關的敘述不要因為找不到依據就判 A。拿不準就放行。
 只輸出 JSON：{"ok":true} 或 {"ok":false,"problems":[{"type":"A","quote":"回覆原句","why":"一句話"}]}"""
-CLAIM = re.compile(r"完全|全部|全都|都(?:已|有|沒|是|對|正確|通過)|只剩|沒(?:有)?問題|確認|確定|保證|一定|肯定|不可能|做不到|沒辦法|無法|不支援|不能|限制|來不及"
+CLAIM = re.compile(r"完全|全部|全都|都(?:已|有|沒|是|對|正確|通過)|只剩|沒(?:有)?問題|(?:已|都|有|沒有?)(?:確認|確定)|確認(?:過|完|無誤)|保證|一定|肯定|不可能|做不到|沒辦法|無法|不支援|不能|限制|來不及"
                    r"|已經?(?:完成|修好|做完|發布|驗證|更新|改好|檢查)|完成了|做完了|一樣|相同|一致|原因是|是因為|證實|要不要|你要|要我|哪一個|選[ABC一二三]")
+
+
+# 全稱或定論：「只剩硬體不同」「其他都一樣」「沒辦法重跑」這類，2026-12-22 實測模型有時會放過，要程式先挑出來點名
+SWEEPING = re.compile(r"[^。！？\n]{0,40}(?:只剩|只有[^。！？\n]{0,12}不同|都一樣|完全(?:一樣|相同|照)|全部(?:一致|相同|正確|對得上|通過|做完|完成)|都(?:相同|一致|對得上|正確|確認過)"
+                      r"|沒(?:有)?問題|沒辦法|做不到|無法|不支援|來不及|不可能)[^。！？\n]{0,40}")
 
 
 def needs_check(text: str) -> bool:
     t = re.sub(r"```.*?```", "", text, flags=re.S)
-    return len(t) > 500 or (len(t) > 40 and bool(CLAIM.search(t)))
+    return len(t) > 500 or (len(t.strip()) > 12 and bool(CLAIM.search(t)))
 
 
 def _clip(s: str, n: int) -> str:
     return s if len(s) <= n else s[:n * 2 // 3] + " …〔中略〕… " + s[-n // 3:]
 
 
-def tool_evidence(transcript: str, limit: int = 26000) -> str:
-    """從對話紀錄檔尾往前收工具呼叫與結果，最近的優先；裝不下就標明較舊的已省略。"""
+def tool_evidence(transcript: str, limit: int = 14000) -> str:
+    """從對話紀錄檔尾往前收工具呼叫與結果，最近的優先；裝不下就標明較舊的已省略。
+    14000 字：2026-12-22 用 30 則真實回答比較，和 26000 字抓到的問題相同，費用與秒數較少。"""
     out: list[str] = []
     size = 0
     try:
@@ -417,13 +454,21 @@ def tool_evidence(transcript: str, limit: int = 26000) -> str:
     except OSError:
         return ""
     for raw in reversed(lines):
-        if b"tool_use" not in raw and b"tool_result" not in raw:
+        if b"tool_use" not in raw and b"tool_result" not in raw and b"hook_additional_context" not in raw:
             continue
         try:
             d = json.loads(raw)
         except ValueError:
             continue
         if d.get("isSidechain"):
+            continue
+        att = d.get("attachment") or {}
+        if att.get("type") == "hook_additional_context":  # hook 給的提醒（例如殘留程序的 PID）也是 Claude 看得到的依據
+            s = "  hook 提醒: " + _clip("".join(map(str, att.get("content") or [])), 1200)
+            if size + len(s) > limit:
+                return "〔較舊的已省略〕\n" + "\n".join(reversed(out))
+            out.append(s)
+            size += len(s)
             continue
         for b in reversed((d.get("message") or {}).get("content") or []):
             if not isinstance(b, dict):
@@ -452,10 +497,17 @@ def check_reply(sid: str, transcript: str, text: str) -> dict:
     k = _key(text)
     if k in st["verdicts"]:
         return st["verdicts"][k]
+    if os.environ.get("CDS_GATE_TEST") and "〔測試退回〕" in text:  # 實測畫面用：一定退回
+        return {"ok": False, "problems": [{"type": "A", "quote": "〔測試退回〕", "why": "測試用的退回，重寫時拿掉這個標記"}]}
     if not needs_check(text):
         return {"ok": True, "problems": []}
-    said = "\n".join(w["t"] for w in st["words"])[-7000:]
-    v = judge(REPLY_SYS, f"【使用者的話（舊到新）】\n{said}\n\n【工具紀錄（舊到新）】\n{tool_evidence(transcript) or '（這場對話還沒有執行任何工具）'}\n\n【回覆】\n{text[:12000]}")
+    said = "\n".join(w["t"] for w in st["words"])
+    if len(said) > 9000:  # 對話很前面講過的條件（例如期限）也要看得到：留最前面和最後面（2026-12-22 實測只留最後一段時誤判「沒說過」）
+        said = said[:2500] + "\n…〔中間省略〕…\n" + said[-6500:]
+    hot = [m.group(0) for m in SWEEPING.finditer(re.sub(r"```.*?```", "", text, flags=re.S))][:6]
+    focus = ("\n\n【一定要逐句核對】回覆裡有全稱或定論的句子：" + "；".join(f"「{h}」" for h in hot)
+             + "。每一句都要在工具紀錄裡找得到逐項比對或實際查過的過程（不是只看過其中一部分）；找不到、或紀錄裡有和它矛盾的內容，就判 A。") if hot else ""
+    v = judge(REPLY_SYS, size=len(text), body=f"【使用者的話（舊到新）】\n{said}\n\n【工具紀錄（舊到新）】\n{tool_evidence(transcript) or '（這場對話還沒有執行任何工具）'}\n\n【回覆】\n{text[:12000]}{focus}")
     st = load(sid)  # 模型跑了幾秒，期間別的 hook 可能寫過
     st["verdicts"] = {**dict(list(st["verdicts"].items())[-20:]), k: v}
     save(sid, st)
@@ -481,6 +533,8 @@ def display(payload: dict) -> dict | None:
             text = f.read() + delta
         buf.unlink(missing_ok=True)
     v = check_reply(sid, payload.get("transcript_path") or "", text)
+    if v.get("skipped"):
+        return {"displayContent": "⚠ 這則回答沒有經過檢查（檢查用的模型叫不到，原因記在 ~/.claude/state/gate/gate.log）\n\n" + text}
     if v["ok"]:
         return {"displayContent": text}
     st = load(sid)

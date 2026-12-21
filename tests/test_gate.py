@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -32,6 +33,8 @@ class Base(unittest.TestCase):
         self.addCleanup(e.stop)
         os.environ.pop("CDS_GATE_OFF", None)
         self.model(OK)
+
+    real = staticmethod(gate.ask_model)
 
     def model(self, *answers):
         seq = list(answers)
@@ -126,6 +129,14 @@ class Confirm(Base):
         self.assertIsNone(gate.pretool({"session_id": "s", "agent_id": "a", "tool_name": "Edit", "tool_input": {"file_path": "/x/y"}}))
         self.assertIsNone(self.tool(sid="new", file_path=str(self.d / "a.py")))
 
+    def test_old_state_is_pruned(self):
+        gate.record_prompt("old", "舊的")
+        f = gate._path("old")
+        os.utime(f, (time.time() - 20 * 86400,) * 2)
+        gate.record_prompt("new", "新的")
+        self.assertFalse(f.exists())
+        self.assertTrue(gate._path("new").exists())
+
     def test_model_can_reject_plan(self):
         gate.record_prompt("s", "全部頁面都改")
         self.model(BAD)
@@ -155,15 +166,27 @@ class Reply(Base):
         self.model(BAD)
         self.assertEqual(self.show(), "")
         self.assertIn("沒查過", self.stop()["reason"])
-        self.assertEqual(self.asked.call_count, 2)  # 小模型＋複判；Stop 用同一份結果，不再問一次
+        self.assertEqual(self.asked.call_count, 1)  # Stop 用同一份結果，不再問一次；Stop 用同一份結果，不再問一次
 
-    def test_second_model_can_overrule_first(self):
-        self.model(BAD, OK)
-        self.assertEqual(self.show(), self.TEXT)
-
-    def test_model_failure_lets_reply_through(self):
+    def test_model_failure_lets_reply_through_but_says_so(self):
         self.model(None)
-        self.assertEqual(self.show(), self.TEXT)
+        shown = self.show()
+        self.assertTrue(shown.startswith("⚠ 這則回答沒有經過檢查"))
+        self.assertTrue(shown.endswith(self.TEXT))
+        self.assertIsNone(self.stop())
+
+    def test_real_call_arguments_parse(self):
+        """真的呼叫路徑（假的 claude 程式）：參數、輸入、輸出解析都要通；2026-12-22 曾因參數寫錯每次都失敗、壞回答全被放行。"""
+        fake = self.d / "fake.py"
+        fake.write_text("import sys,json\nbody=sys.stdin.read()\nassert '--model' in sys.argv and '-p' in sys.argv\n"
+                        "print(json.dumps({'result': '{\"ok\":false,\"problems\":[{\"type\":\"A\",\"quote\":\"q\",\"why\":\"' + str(len(body)) + '\"}]}', 'usage': {}}))", encoding="utf-8")
+        exe = self.d / ("fake.cmd" if os.name == "nt" else "fake.sh")
+        exe.write_text(f'@"{sys.executable}" "{fake}" %*' if os.name == "nt" else f'#!/bin/sh\nexec "{sys.executable}" "{fake}" "$@"\n', encoding="utf-8")
+        exe.chmod(0o755)
+        with mock.patch.object(gate, "ask_model", gate.ask_model.__wrapped__ if hasattr(gate.ask_model, "__wrapped__") else self.real), \
+                mock.patch.object(gate, "claude_exe", return_value=str(exe)):
+            v = gate.ask_model(gate.MODEL, "sys", "內容12345")
+        self.assertEqual(v, {"ok": False, "problems": [{"type": "A", "quote": "q", "why": "7"}]})
 
     def test_gives_up_after_limit_but_says_so(self):
         self.model(BAD)
@@ -197,9 +220,11 @@ class Reply(Base):
         t.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in [
             {"message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "pytest"}}]}},
             {"message": {"content": [{"type": "tool_result", "content": "748 passed"}]}},
-            {"isSidechain": True, "message": {"content": [{"type": "tool_result", "content": "agent 的"}]}}]), encoding="utf-8")
+            {"isSidechain": True, "message": {"content": [{"type": "tool_result", "content": "agent 的"}]}},
+            {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": ["【殘留程序（hook）】PID 7088"]}}]), encoding="utf-8")
         e = gate.tool_evidence(str(t))
         self.assertIn("748 passed", e)
+        self.assertIn("PID 7088", e)
         self.assertNotIn("agent 的", e)
         self.assertIn("較舊的已省略", gate.tool_evidence(str(t), 20))
 

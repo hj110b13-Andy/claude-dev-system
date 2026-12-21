@@ -1,6 +1,6 @@
 """claude-dev-system 用量守門 hook（通用版；來源：Stock-web tools/claude-setup/usage_guard.py，2026-10-17 抽成跨專案版）。
 
-掛在 7 個事件（安裝器 installer/cds/settings_ops.py 的 HOOK_SPECS 登記）：
+掛在 8 個事件（安裝器 installer/cds/settings_ops.py 的 HOOK_SPECS 登記）：
 - UserPromptSubmit：用量守門、專案自動化、全域系統對照、專案健康檢查、殘留程序、延後工作、磁碟清理、看板逾時、送出前檢查（0.33.0／0.34.0）、上一則回覆檢查（0.34.0）。
 - PostToolUse：用量守門（每 alertRepeat 秒最多一次）、殘留程序、工具後提醒（改到安裝副本、背景任務巡檢、波及範圍、共用工作目錄）、
   agent 裡的語言提醒、看板逾時。
@@ -11,9 +11,11 @@
 - PreToolUse(SubagentHandback)（0.22.0 起）：報告守門（subagent_report_guard）。
 - PreToolUse(WebSearch)（0.33.0 起）：搜尋工具（websearch_guard，還沒用過 websearch.py 就擋一次）。
 - SubagentStop（0.22.0 起）：報告守門後備（subagent_stop_guard）。
+- 兩道關卡（0.58.0，tools/gate.py）：UserPromptSubmit 逐句記下使用者的話；PreToolUse(Edit|Write|NotebookEdit|Bash|PowerShell) 沒確認完就擋
+  （【動手前確認（hook）】）；MessageDisplay 扣住整則回答、檢查過才顯示，Stop 退回重寫（【回答檢查（hook）】）。
 會注入的標籤：【用量守門（自動）】【專案自動化（hook）】【全域系統對照（hook）】【專案健康檢查（hook）】【殘留程序（hook）】【延後工作（hook）】
 【磁碟清理（hook）】【看板逾時提醒（自動）】【改到安裝副本（hook）】【背景任務巡檢（hook）】【波及範圍（hook）】【共用工作目錄（hook）】
-【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】【送出前檢查（hook）】【搜尋工具（hook）】【上一則回覆檢查（hook）】。
+【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】【送出前檢查（hook）】【搜尋工具（hook）】【上一則回覆檢查（hook）】【動手前確認（hook）】【回答檢查（hook）】。
 狀態檔都在 <CLAUDE_HOME>/state，JSON 狀態一律經 _atomic_write_json／_save_json_state 寫（鎖＋合併＋原子替換，健檢 HK-01／HK-02）。
 
 用量守門：

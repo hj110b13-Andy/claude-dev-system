@@ -261,6 +261,10 @@ def _vscode_wrapper(lay: Layout, python: str, setup: bool, log: list) -> None:
     if norm(lay.home) != norm(Path.home() / ".claude") or not tool.exists():
         return
     try:
+        setup = setup and usage_guard_enabled(lay) and web.load_local(lay).get("gate") is not False
+    except ValueError:  # local.json 壞掉：別的地方會說明，這裡照預設（開）
+        pass
+    try:
         r = subprocess.run([python, str(tool), "vscode-setup" if setup else "vscode-remove"], capture_output=True, timeout=60,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         msg = r.stdout.decode("utf-8", "replace").strip() or r.stderr.decode("utf-8", "replace").strip()[-200:]
@@ -409,7 +413,7 @@ def apply(lay: Layout, python: str, repo: Path = REPO, force: bool = False, mode
     new["backups"] = _prune_backups(list(old.get("backups", [])) + [backup(lay, log, pre_install=mode == "install")], log, new["installedAt"])
     _sync_files(lay, repo, version, old, new, force, log)
     _sync_settings(lay, python, old, new, log)
-    _vscode_wrapper(lay, python, usage_guard_enabled(lay) and web.load_local(lay).get("gate") is not False, log)
+    _vscode_wrapper(lay, python, True, log)
     _sync_claude_md(lay, repo, version, old, new, force, log)
     _sync_web(lay, old, new, enable, runner, log)
     v_enable = bool((old.get("video") or {}).get("enabled")) if with_video is None else with_video

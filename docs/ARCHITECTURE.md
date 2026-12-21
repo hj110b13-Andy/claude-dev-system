@@ -56,7 +56,7 @@ selfupdate_exe.py ─▶ appdir
 
 ## 四、hook（`hooks/usage_guard.py`）
 
-一支腳本、七個事件；從 stdin 讀 Claude Code 給的 JSON，依 `hook_event_name` 分流，最後把提醒寫到 stdout。**任何例外都吞掉、結束碼恆為 0**——hook 壞了不可擋住 Claude Code。
+一支腳本、八個事件；從 stdin 讀 Claude Code 給的 JSON，依 `hook_event_name` 分流，最後把提醒寫到 stdout。**任何例外都吞掉、結束碼恆為 0**——hook 壞了不可擋住 Claude Code。
 
 | 事件 | 做什麼 | 輸出形式 |
 |---|---|---|
@@ -67,6 +67,8 @@ selfupdate_exe.py ─▶ appdir
 | SubagentStart | agent 開工補充：語言、工作目錄與分支、記憶路徑、自我核對清單 | `additionalContext` |
 | PreToolUse（`SubagentHandback`） | 交報告守門：語言、數字出處、上網前讀速查、讀記憶、commit 分支 | `permissionDecision: deny`（每個 agent 一次） |
 | SubagentStop | 交報告守門的後備（agent 沒走 `SubagentHandback` 時） | `decision: block` |
+| PreToolUse（Edit／Write／NotebookEdit／Bash／PowerShell） | 0.58.0 動手前確認（`tools/gate.py`）：使用者的話還有句子沒對到做法、檔案不在確認清單、長時間工作沒逐句對照原文與試跑 → 擋 | `permissionDecision: deny` |
+| MessageDisplay | 0.58.0 回答檢查：整則扣住，交給 Claude 小模型（短的先 Haiku、長的直接 Sonnet）對照使用者原話與工具紀錄，沒過就不顯示、Stop 退回重寫，最多 3 次 | `displayContent` |
 
 - **設定讀法**：專案 `.claude/dispatch-config.json`（從 cwd 往上找）優先，其次全域 `claude-dev-system/config/dispatch-config.json`，最後內建預設。
 - **用量**：讀本機登入憑證的權杖打 Anthropic 用量端點（8 秒逾時、5 分鐘快取、接近門檻時 1 分鐘），結果只存百分比與重置時間到 `state/usage.json`；權杖不寫進任何檔或輸出。
