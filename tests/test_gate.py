@@ -145,6 +145,14 @@ class Confirm(Base):
         self.assertIsNotNone(self.tool(file_path=str(self.d / "a.py")))
 
 
+class ShortReplies(unittest.TestCase):
+    def test_one_char_replies_are_kept(self):
+        """0.64.1：使用者回「要」被丟掉，回答檢查誤判沒經同意（2026-12-22）。"""
+        for w in ("要", "好", "刪"):
+            self.assertEqual(gate.split_words(w), [w])
+        self.assertEqual(gate.split_words("。！"), [])
+
+
 class Reply(Base):
     TEXT = "VS Code 不支援這個功能，所以做不到，只能等官方更新之後再說，目前沒有其他辦法可以處理這件事情了，請見諒。"
 

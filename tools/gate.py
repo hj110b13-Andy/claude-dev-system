@@ -94,7 +94,7 @@ def norm(s: str) -> str:
 def split_words(text: str) -> list[str]:
     """使用者的話逐句拆開；只有標點的不算。"""
     out = [p.strip() for p in re.split(r"[。！!？?\n；]+", text)]
-    return [p for p in out if len(norm(p)) >= 2]
+    return [p for p in out if len(norm(p)) >= 1]  # 0.64.1：一個字的回覆（要、好、刪）也是使用者的決定，原本 >=2 漏收，回答檢查因此誤判「沒問就改」
 
 
 def _prune() -> None:
