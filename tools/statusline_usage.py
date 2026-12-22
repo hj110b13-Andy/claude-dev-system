@@ -70,6 +70,11 @@ def main() -> int:
             state = json.load(f) or {}
     except (OSError, ValueError):
         state = {}
+    try:  # 0.62.1：每次執行都留紀錄，分得出「雲端沒跑狀態列」和「有跑但沒有 rate_limits」（雲端實測 usage.json 沒數字時無從判斷）
+        save(os.path.join(os.path.dirname(p), "statusline-seen.json"),
+             {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "has_rate_limits": bool(rl), "windows": sorted(rl)})
+    except OSError:
+        pass
     new = merge(state, rl, time.time())
     if new != state:
         try:

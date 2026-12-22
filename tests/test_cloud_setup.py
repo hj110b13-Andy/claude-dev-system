@@ -69,6 +69,9 @@ class StatuslineUsage(unittest.TestCase):
             st = json.loads((Path(home) / "state" / "usage.json").read_text(encoding="utf-8"))
             self.assertEqual(st["five_hour_pct"], 92.4)
             self.assertEqual(st["source"], "statusline")
+            seen = json.loads((Path(home) / "state" / "statusline-seen.json").read_text(encoding="utf-8"))
+            self.assertTrue(seen["has_rate_limits"])
+            self.assertEqual(seen["windows"], ["five_hour", "seven_day"])
             spec = importlib.util.spec_from_file_location("ug_sl", REPO / "hooks" / "usage_guard.py")
             ug = importlib.util.module_from_spec(spec); spec.loader.exec_module(ug)
             st["fetch_failed_at"] = st["fetched_at"]  # 之後 hook 打端點失敗也照樣用這份數字（重置時間還沒到）
