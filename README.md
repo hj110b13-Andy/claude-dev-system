@@ -60,7 +60,7 @@ git clone https://github.com/hj110b13-Andy/claude-dev-system.git ~/Documents/Cla
 cd ~/Documents/Claude/claude-dev-system
 python installer/install.py check      # Windows 用 py -3 代替 python
 python installer/install.py install
-python installer/install.py verify     # 全部 ✅ 才算完成；重開 Claude Code 對話後生效
+python installer/install.py verify     # 全部 ✅ 才算完成；正在跑的對話也會即時套用
 ```
 
 安裝會做：①備份 `settings.json` 與 `CLAUDE.md` 到 `~/.claude/backups/claude-dev-system-<時間>*`；②複製規則／工具／hook／設定到 `~/.claude/claude-dev-system/`、skills 到 `~/.claude/skills/cds-*`；③在 `settings.json` 只**新增**指令結尾帶 `# claude-dev-system` 的 hook（若已有你自己的 `usage_guard.py` hook 就不重複註冊、不寫檔）；④在 `CLAUDE.md` 末端加 `<!-- claude-dev-system:begin … -->`～`<!-- claude-dev-system:end -->` 區塊，區塊外一字不動；⑤（0.38.0）在 `settings.json` 的 `skillOverrides` 補上 `config/skill-overrides.json` 列的 12 個 claude.ai 同步 skill 為 `name-only`（只列名稱、不帶說明，功能都在、點名就能用；實測每場對話固定成本少約 2,700 token；`chrome-browser` 不在清單）——只補還沒有的項目、你自己設過的值不覆蓋，解除安裝只移除本工具加的且沒改過的；這台不要就在 `~/.claude/claude-dev-system/config/local.json` 加 `"skillOverrides": false` 再 `update`；⑥安裝紀錄（版本、每個檔的雜湊、加了哪些條目）寫在 `~/.claude/claude-dev-system/manifest.json`。
@@ -150,7 +150,7 @@ python installer/install.py devtools --show              # 只檢查
 5. **問：要不要關 firecrawl？**（0.7.0 起預設開，只當讀整頁第三步；不想要就 `web --disable firecrawl`）。
 6. **問：要不要啟用影片來源？**（讓 Claude 看 YouTube／網路影片／本機 mp4 的逐字稿與畫面）→ 要就 `update --with-video`（pip 裝 yt-dlp 等）；需要 ffmpeg（Windows `winget install Gyan.FFmpeg`）；再問 **要不要裝 faster-whisper**（沒字幕的影片才需要；`python -m pip install faster-whisper`，NVIDIA 顯卡另加 `nvidia-cublas-cu12 nvidia-cudnn-cu12`；體積約 1.5GB）。`youtube`／`gemini` 金鑰回到第 3 步的表。抓 YouTube 建議再裝 Deno（`winget install --id DenoLand.Deno`；yt-dlp 官方推薦、預設啟用）。
 6b. **問：要不要啟用開發工具？**（markitdown 讀 PDF／Office 檔、Pillow 等看圖／處理圖套件（imgkit）、Python／TypeScript 的 LSP 外掛；建議要）→ 要就 `update --with-devtools`；LSP 需要 Node.js（`winget install OpenJS.NodeJS.LTS`），沒有時只裝 markitdown 並以 ⚠️ 提示。
-7. `verify` 全 ✅ 才算完成；請使用者**重開 Claude Code 對話**。安裝已自動把 12 個 claude.ai 同步 skill 設成 `name-only`（README「安裝」⑤；使用者 2026-11-29：「其他電腦也要照這樣設定，幫我寫進安裝流程」），不用問；使用者說那台不要才在 local.json 設 `"skillOverrides": false` 後 `update`。
+7. `verify` 全 ✅ 才算完成；正在跑的對話會即時套用（hook、規則提醒、skill、設定都會重新讀），不用重開。安裝已自動把 12 個 claude.ai 同步 skill 設成 `name-only`（README「安裝」⑤；使用者 2026-11-29：「其他電腦也要照這樣設定，幫我寫進安裝流程」），不用問；使用者說那台不要才在 local.json 設 `"skillOverrides": false` 後 `update`。
 8. **問：要不要啟用 Claude in Chrome？**（開網頁看狀況、操作需登入的網站、FB 社團、測自己的網站都靠它）→ 要就請使用者裝 Chrome 擴充「Claude in Chrome」、同帳號登入、在設定視窗勾「Enabled by default」按套用（或在對話打 `/chrome` 開）。Claude Code 第一次啟用 Chrome 時會自動登記 native host，登記後要重開 Chrome 一次。擴充功能本身安裝器裝不了。
 9. **問：要不要裝 PowerShell 7？**（Windows 建議要；5.1 的 JSON 中文亂碼、`Get-Content` 編碼、不支援 `&&`／三元運算子等坑在 7 全部消失，Claude Code 會自動改用它）→ `winget install --id Microsoft.PowerShell --source winget --installer-type wix`（**要 MSI 版**，Store 版 Claude Code 偵測不到；會跳 UAC）。PowerShell 自身走 Microsoft Update 更新是安裝預設；若使用者想讓 Windows Update 一併接收其他 Microsoft 產品更新，請他自己到「設定 → Windows Update → 進階選項」打開，Claude 不代改。裝完重開 Claude Code。
 10. **告知（不代做）：Windows 系統碼頁**。安裝器已用 env 修好 Python 子程序的中文輸出；若使用者還常遇到 PowerShell 5.1 讀無 BOM 檔亂碼，可自行開啟 Windows「Beta: 使用 Unicode UTF-8 提供全球語言支援」並重開機；副作用與取捨見 `rules/web-sources.md`「Windows 亂碼的三個根源與修法」。Claude 不可代改系統設定。

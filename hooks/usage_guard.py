@@ -15,7 +15,7 @@
   （【動手前確認（hook）】）；MessageDisplay 扣住整則回答、檢查過才顯示，Stop 退回重寫（【回答檢查（hook）】）。
 會注入的標籤：【用量守門（自動）】【專案自動化（hook）】【全域系統對照（hook）】【專案健康檢查（hook）】【殘留程序（hook）】【延後工作（hook）】
 【磁碟清理（hook）】【看板逾時提醒（自動）】【改到安裝副本（hook）】【背景任務巡檢（hook）】【波及範圍（hook）】【共用工作目錄（hook）】
-【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】【送出前檢查（hook）】【搜尋工具（hook）】【上一則回覆檢查（hook）】【動手前確認（hook）】【回答檢查（hook）】【回答先檢查（hook）】【用量中繼權杖（hook）】。
+【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】【送出前檢查（hook）】【搜尋工具（hook）】【上一則回覆檢查（hook）】【動手前確認（hook）】【回答檢查（hook）】【回答先檢查（hook）】【用量中繼權杖（hook）】【語言設定已變更（hook）】。
 狀態檔都在 <CLAUDE_HOME>/state，JSON 狀態一律經 _atomic_write_json／_save_json_state 寫（鎖＋合併＋原子替換，健檢 HK-01／HK-02）。
 
 用量守門：
@@ -919,6 +919,31 @@ def rules_reload_msg(cwd, session_id, reset=False, now=None):
         names = "、".join(f"`{shown.get(p, p)}`" for p in sorted(changed))
         return ("【規則已更新（hook）】這場對話開始之後，下列規則檔被修改過：" + names + "。對話開頭載入的是舊版（Claude Code 只在開始時讀一次）；"
                 "請先用 Read 讀這些檔的最新內容，之後以新版為準（舊版內容仍在 context 裡，兩者衝突時照新版）。")
+    except Exception:
+        return None
+
+
+LANG_STATE = os.path.join(STATE_DIR, "lang-baseline.json")
+
+
+def lang_change_msg(session_id, now=None):
+    """0.70.0：回覆語言（settings.json language）在對話中途被改（設定視窗或手動）→ 注入一次，正在跑的對話也照新語言。
+    使用者 12/23：「一更新或一修改任何設定等，原本的對話也能馬上更新並照全域優化系統」。回覆語言是對話開始時載入的指示，中途改了沒有東西告訴 Claude。"""
+    if not session_id:
+        return None
+    now = now or time.time()
+    try:
+        st = _load_json_state(LANG_STATE)
+        cur = _settings_language() or ""
+        rec = st.get(session_id) if isinstance(st.get(session_id), dict) else None
+        if rec is not None and rec.get("lang") == cur:
+            return None
+        st[session_id] = {"lang": cur, "t": now}
+        _save_json_state(LANG_STATE, st, prune=lambda d: {k: v for k, v in d.items() if isinstance(v, dict) and now - v.get("t", 0) < RR_KEEP_SEC})
+        if rec is None:
+            return None
+        return ("【語言設定已變更（hook）】使用者剛把回覆語言設定改成「" + (cur or "（未設定，照全域規則）") + "」（~/.claude/settings.json 的 language）。"
+                "從現在起回覆、工具呼叫之間的說明都改用這個語言；對話開頭的語言指示是舊的，以這則為準。")
     except Exception:
         return None
 
@@ -2690,9 +2715,13 @@ def main():
         hm = health_msg(hook_cwd, session_id=payload.get("session_id"))  # 盤點過期、CLAUDE.md／交接紀錄過大：同資料夾同對話每天一次
         if hm:
             msgs.append(hm)
+    if event in ("UserPromptSubmit", "PostToolUse"):  # 0.70.0：規則檔與語言設定改了，同一輪工作的下一次工具呼叫就提醒（原本等使用者下一則訊息）
         rr = rules_reload_msg(hook_cwd, payload.get("session_id"))  # 0.32.0：對話中途改過 CLAUDE.md → 提醒讀新版（每次修改一次）
         if rr:
             msgs.append(rr)
+        lc = lang_change_msg(payload.get("session_id"), now)
+        if lc:
+            msgs.append(lc)
     if event in ("UserPromptSubmit", "PostToolUse"):  # 0.16.0：殘留程序、延後工作、對話暫存（全部節流，平常只讀狀態檔）
         st = _pa_load()
         before = json.dumps(st, sort_keys=True)

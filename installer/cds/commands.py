@@ -509,7 +509,7 @@ def web_config(lay: Layout, keys=(), enable=(), disable=(), env=(), off: bool = 
         log.append("聯網來源未啟用（`install.py web` 或 `update --with-web` 可開）；這次只存本機偏好，沒有註冊 MCP、沒有改 env")
         log.append(f"{OK} 本機偏好已儲存")
     else:
-        log.append(f"{OK} 聯網來源{'已關閉並移除' if off else '已套用'}；重開 Claude Code 對話後生效（`/mcp` 可看連線狀態）")
+        log.append(f"{OK} 聯網來源{'已關閉並移除' if off else '已套用'}；websearch.py 與 env 正在跑的對話也立即生效；新登記的 MCP 伺服器要新對話才載入（Claude Code 在對話開始時固定 MCP 清單），`/mcp` 可看連線狀態")
     return (1 if any(x.startswith(BAD) for x in log) else 0), log
 
 
@@ -660,7 +660,7 @@ def set_language(lay: Layout, value: str) -> tuple:
     write_json(lay.settings, s)
     local[LANG_LOCAL_KEY] = value
     web.save_local(lay, local)
-    return 0, log + [f"已把 settings.json 的 language 設為「{value}」（重開 Claude Code 對話後生效；思考語言沒有官方設定可控制，靠規則）"]
+    return 0, log + [f"已把 settings.json 的 language 設為「{value}」（正在跑的對話會由 hook 提醒改用新語言，立即生效；思考語言沒有官方設定可控制，靠規則）"]
 
 
 @_locked

@@ -918,3 +918,24 @@ class R_RelayRenew(HookCase):
     def test_silent_when_far(self):
         self.usage(relay_renew_by="2999-01-01")
         self.assertNotIn("用量中繼權杖", self.ctx(self.run_main(self.ups())))
+
+
+class S_LiveReload(HookCase):
+    """0.70.0：使用者 12/23「一更新或一修改任何設定等，原本的對話也能馬上更新並照全域優化系統」。"""
+
+    def ptu(self):
+        return {"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {}, "session_id": "s", "cwd": str(self.proj)}
+
+    def test_language_change_notified_once_on_tool_use(self):
+        st = self.home / "settings.json"
+        self.assertNotIn("語言設定已變更", self.ctx(self.run_main(self.ptu())), "第一次只記基準")
+        st.write_text(json.dumps({"language": "english"}), encoding="utf-8")
+        self.assertIn("【語言設定已變更（hook）】", self.ctx(self.run_main(self.ptu())))
+        self.assertNotIn("語言設定已變更", self.ctx(self.run_main(self.ptu())), "同一個改動只提醒一次")
+
+    def test_rules_change_notified_on_tool_use(self):
+        self.run_main(self.ptu())
+        md = self.home / "CLAUDE.md"
+        md.write_text("新規則 " + str(time.time()), encoding="utf-8")
+        os.utime(md, (time.time() + 5, time.time() + 5))
+        self.assertIn("【規則已更新（hook）】", self.ctx(self.run_main(self.ptu())), "工具呼叫後就要提醒，不等下一則訊息")

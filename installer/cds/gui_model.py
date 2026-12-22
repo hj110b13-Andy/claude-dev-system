@@ -814,7 +814,7 @@ def write_skill_modes(lay: Layout, before: dict, modes: dict, managed: bool, log
     commands.backup(lay, [])
     write_json(lay.settings, s)
     log("claude.ai 同步 skill 寫入 settings.json skillOverrides：" + "、".join(f"{n.replace(SKILL_PREFIX, '')}→{SKILL_MODE_LABEL[m]}" for n, m in changed.items())
-        + "（已備份；重開 Claude Code 對話後生效）")
+        + "（已備份；正在跑的對話也立即生效）")
     return True
 
 

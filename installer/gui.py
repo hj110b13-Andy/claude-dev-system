@@ -682,7 +682,7 @@ class App:
         if not sk["items"]:
             ttk.Label(skf, text="這台沒有從 claude.ai 同步下來的 skill（沒有用 claude.ai 帳號登入 Claude Code，或帳號沒啟用任何 skill）", foreground="#555").grid(row=1, column=0, columnspan=3, sticky="w")
         self.notes.append(ttk.Label(skf, text="完整＝Claude 看得到名稱與說明，會自己判斷何時用；只列名稱＝只看得到名稱，你點名（例如「用 docx skill」）照樣能用，但比較不會主動想到；"
-                                              "關閉＝Claude 完全看不到。設定寫在 ~/.claude/settings.json 的 skillOverrides（會先備份），重開 Claude Code 對話後生效。",
+                                              "關閉＝Claude 完全看不到。設定寫在 ~/.claude/settings.json 的 skillOverrides（會先備份），正在跑的對話也立即生效。",
                                     foreground="#555", wraplength=900, justify="left"))
         self.notes[-1].grid(row=len(sk["items"]) + 2, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
@@ -1138,7 +1138,7 @@ class App:
             self._log("=== 套用開始 ===")
             code = gm.apply_form(self.lay, PY, state, form, self._log, repo=self.repo)
             self._apply_code = code
-            self._log(f"=== 套用{'完成' if code == 0 else '完成但有項目失敗（見 ❌）'}；重開 Claude Code 對話後生效 ===")
+            self._log(f"=== 套用{'完成' if code == 0 else '完成但有項目失敗（見 ❌）'}；正在跑的 Claude Code 對話也會即時套用（hook、規則、skill、設定都會重新讀） ===")
         self._apply_code = None
         if self._run_bg(job, what="套用"):
             self._close_after_apply = close_after
@@ -1209,7 +1209,7 @@ class App:
             else:
                 state = gm.read_state(self.lay, repo=self.repo, python=PY if FROZEN else None, importer=gm.system_importer(PY) if FROZEN else gm.video.default_importer)
                 code = gm.apply_form(self.lay, PY, state, gm.form_from_state(state), self._log, repo=self.repo)
-            self._log(f"=== 套用{'完成' if code == 0 else '完成但有項目失敗（見 ❌）'}；重開 Claude Code 對話後生效 ===")
+            self._log(f"=== 套用{'完成' if code == 0 else '完成但有項目失敗（見 ❌）'}；正在跑的 Claude Code 對話也會即時套用（hook、規則、skill、設定都會重新讀） ===")
             return code
         except Exception as e:  # noqa: BLE001
             self._log(f"❌ 套用失敗：{type(e).__name__}: {e}；繼續檢查視窗程式（換成新版 exe 後再按「套用」）")
