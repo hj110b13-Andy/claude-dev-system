@@ -421,3 +421,9 @@
 - 已提方案 A～D：A 開機腳本只管第一次安裝（快取約 2 天過期）；B 總開關＋各功能開關接現有開關；C 每場開工比對版本自動 update；D 雲端改系統只推 main，tag 由 GitHub Actions 依 VERSION 自動打再 workflow_dispatch 建 exe（GITHUB_TOKEN 建的 tag 不觸發其他 workflow）。
 - 雲端推 tag 實測（使用者「tag沒試過你怎麼知道不行，不要擅自下定論。」；雲端 session「Stock-web 環境檢查」在 Stock-web 實跑）：git push 輕量 tag、git push 附註 tag 都 HTTP 403；`gh api POST git/refs` 回 403「Write access to this GitHub API path is not permitted through this proxy」。GitHub 上沒有留下 cloudtest tag（本機 ls-remote 確認）。→ D 照 Actions 自動打 tag 做。
 - 待使用者確認 A～D 後實作；安裝器還沒在 Linux 實跑。
+- 2026-12-22 01:15～01:25 UTC Micro 試裝（使用者「照這個方案先在 Micro 試裝開機腳本，試完記得要刪掉並清除乾淨，最後也確認A1腳本有沒有繼續在跑」）：草稿在分支 `cloud-setup-draft` 的 `installer/cloud/cds-cloud-setup.sh`（install／start／apply 三個子命令、CDS_* 環境變數開關）。假家目錄 /tmp/cdstest、非 root。
+  - 安裝 146 秒成功；Ubuntu 24.04 pip 被 PEP 668 擋 → 腳本設 `PIP_BREAK_SYSTEM_PACKAGES=1` 後通過；verify 只剩 ffmpeg（要 apt、需 root，腳本已加 root 時 apt 裝，Micro 沒試）。
+  - 開關：9 個單項全關、全開都照預期；`--usage-guard off` 會把整支 hook（8 個事件）拿掉，所以開關改名 CDS_HOOKS＝全部 hook 功能。總開關關＝uninstall（CLAUDE.md 區塊、13 個 skill 都移除），開回 41 秒裝回。
+  - 開工自動更新：裝真正的 v0.58.0 → start 23 秒升到 0.59.1（直接改 VERSION 檔模擬無效，安裝器保留使用者改過的檔）。
+  - 清理：rm -rf /tmp/cdstest 與試裝期間產生的 /tmp/.ses（01:17:51 建，落在 verify 期間）；家目錄只有 retry.log 有變；a1-retry active、01:25 第 21,153 次仍容量不足。
+  - 還沒測：雲端（root、git、私人 secrets 的 local.json 金鑰、ffmpeg）；Claude Code 是在 SessionStart hook 之前還是之後讀 CLAUDE.md／skills（決定開關要不要開新對話才生效）；改 dispatch-config.json 旗標會讓 update 不覆蓋該檔（之後改成環境變數覆寫）。
