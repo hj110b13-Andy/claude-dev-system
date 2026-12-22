@@ -2662,7 +2662,8 @@ def main():
             if refreshed:
                 s = load_state()
             if printing:
-                print("讀不到用量端點（沒有登入憑證、離線或端點改版）；" + ("已改用 claude -p 讀到用量" if refreshed else "下次 hook 會在 TTL 後再試"))
+                src = {"relay": "改問自己的主機（usageRelay）", "claude-p": "改用 claude -p "}.get(s.get("source"), "改用其他來源")  # 0.70.1：Duet 實測經主機讀到，訊息卻寫 claude -p
+                print("讀不到用量端點（沒有登入憑證、離線或端點改版）；" + (f"已{src}讀到用量" if refreshed else "下次 hook 會在 TTL 後再試"))
                 if s.get("five_hour_pct") is not None:  # 0.65.1：雲端改由回答檢查的 claude -p 記用量，--print 也要顯示存好的數字
                     print(f"已存的用量（來源 {s.get('source', '用量端點')}）：5 小時 {s.get('five_hour_pct'):.0f}%（重置 {s.get('five_hour_resets_at')}）；"
                           f"7 天 {s.get('seven_day_pct') or 0:.0f}%（重置 {s.get('seven_day_resets_at')}）")
