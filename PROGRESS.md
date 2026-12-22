@@ -420,7 +420,7 @@
 - 使用者：「寫好讓雲端自動安裝全域系統的開機腳本，但要設開關，隨時能開啟或關閉整個全域優化系統，也可以各項功能單獨控制…先與我討論，不要動作。」「全域優化系統雲端也要能隨時更新，不管是改優化系統還是更新新版優化系統都要。」
 - 已提方案 A～D：A 開機腳本只管第一次安裝（快取約 2 天過期）；B 總開關＋各功能開關接現有開關；C 每場開工比對版本自動 update；D 雲端改系統只推 main，tag 由 GitHub Actions 依 VERSION 自動打再 workflow_dispatch 建 exe（GITHUB_TOKEN 建的 tag 不觸發其他 workflow）。
 - 雲端推 tag 實測（使用者「tag沒試過你怎麼知道不行，不要擅自下定論。」；雲端 session「Stock-web 環境檢查」在 Stock-web 實跑）：git push 輕量 tag、git push 附註 tag 都 HTTP 403；`gh api POST git/refs` 回 403「Write access to this GitHub API path is not permitted through this proxy」。GitHub 上沒有留下 cloudtest tag（本機 ls-remote 確認）。→ D 照 Actions 自動打 tag 做。
-- 待使用者確認 A～D 後實作；安裝器還沒在 Linux 實跑。
+- 〔已完成 12/22：使用者確認後實作，0.62.0～0.62.2，Linux（Micro、雲端）實跑通過，見下面 0.62.x 條〕原「待使用者確認 A～D 後實作；安裝器還沒在 Linux 實跑。」
 - 2026-12-22 01:15～01:25 UTC Micro 試裝（使用者「照這個方案先在 Micro 試裝開機腳本，試完記得要刪掉並清除乾淨，最後也確認A1腳本有沒有繼續在跑」）：草稿在分支 `cloud-setup-draft` 的 `installer/cloud/cds-cloud-setup.sh`（install／start／apply 三個子命令、CDS_* 環境變數開關）。假家目錄 /tmp/cdstest、非 root。
   - 安裝 146 秒成功；Ubuntu 24.04 pip 被 PEP 668 擋 → 腳本設 `PIP_BREAK_SYSTEM_PACKAGES=1` 後通過；verify 只剩 ffmpeg（要 apt、需 root，腳本已加 root 時 apt 裝，Micro 沒試）。
   - 開關：9 個單項全關、全開都照預期；`--usage-guard off` 會把整支 hook（8 個事件）拿掉，所以開關改名 CDS_HOOKS＝全部 hook 功能。總開關關＝uninstall（CLAUDE.md 區塊、13 個 skill 都移除），開回 41 秒裝回。
