@@ -2609,7 +2609,10 @@ def main():
             s["fetch_failed_at"] = now
             save_state(s)
             if printing:
-                print("讀不到用量（沒有登入憑證、離線或端點改版）；下次 hook 會在 TTL 後再試")
+                print("讀不到用量端點（沒有登入憑證、離線或端點改版）；下次 hook 會在 TTL 後再試")
+                if s.get("five_hour_pct") is not None:  # 0.65.1：雲端改由回答檢查的 claude -p 記用量，--print 也要顯示存好的數字
+                    print(f"已存的用量（來源 {s.get('source', '用量端點')}）：5 小時 {s.get('five_hour_pct'):.0f}%（重置 {s.get('five_hour_resets_at')}）；"
+                          f"7 天 {s.get('seven_day_pct') or 0:.0f}%（重置 {s.get('seven_day_resets_at')}）")
                 return
             # 0.14.0：不再 return——原本讀不到用量就整個結束，專案自動化、健康檢查、全域對照、工具後提醒全被跳過；改用上次的用量數字繼續
         else:
