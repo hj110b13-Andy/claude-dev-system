@@ -361,6 +361,12 @@ PA_SOURCE_EXT = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".cs", ".g
 PA_INT_KEYS = ("minSourceFiles", "staleFiles", "claudeMdMaxLines", "claudeMdMaxKB", "progressMaxLines", "progressMaxKB", "newSessionAfterCompactions")
 
 
+def env_off(name):
+    """0.61.0 雲端開關：環境變數 CDS_<name> 設成 0／off／false／no 就關掉對應功能（不改設定檔）。
+    雲端實測（2026-12-22）：改 dispatch-config.json 旗標會讓 uninstall 留下該檔、重裝時不再接管，所以開關改讀環境變數。"""
+    return os.environ.get("CDS_" + name, "").strip().lower() in ("0", "off", "false", "no")
+
+
 def _pa_config(cwd):
     """projectAutomation：專案 .claude/dispatch-config.json 優先，再全域，再預設。"""
     cfg = {"autoInit": True, "autoAudit": True, "autoRefactor": False, "alignOnUpdate": True, "verifySkill": True, "minSourceFiles": 10,
@@ -380,6 +386,8 @@ def _pa_config(cwd):
         for k in PA_INT_KEYS:
             if isinstance(t.get(k), (int, float)) and not isinstance(t.get(k), bool) and t[k] >= 0:
                 cfg[k] = int(t[k])
+    if env_off("PROJECT_AUTO"):
+        cfg["autoInit"] = cfg["autoAudit"] = False
     return cfg
 
 
@@ -1229,6 +1237,8 @@ def _task_check(cwd):
             en = t["enabled"]
         if isinstance(t.get("minutes"), (int, float)) and not isinstance(t.get("minutes"), bool) and t["minutes"] > 0:
             mins = int(t["minutes"])
+    if env_off("TASKCHECK"):
+        en = False
     return en, mins
 
 
@@ -1494,7 +1504,7 @@ def proc_msg(cwd, session_id, st, now=None):
     每場對話每 everyMinutes 分鐘最多查一次（查一次約 10～30 ms）；同一個 PID 只提醒一次；只提醒，不結束程序。"""
     try:
         cfg = _section(cwd, "procCheck", PROC_DEFAULTS)
-        if not cfg["enabled"]:
+        if not cfg["enabled"] or env_off("PROCCHECK"):
             return None
         now = now or time.time()
         key = "procs|" + str(session_id or "-")
@@ -2199,6 +2209,8 @@ def _sub_cfg(cwd):
         for k in cfg:
             if isinstance(t.get(k), bool):
                 cfg[k] = t[k]
+    if env_off("SUBAGENT_BRIEF"):
+        cfg["enabled"] = False
     return cfg
 
 

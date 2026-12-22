@@ -815,3 +815,37 @@ class O_UsageAlertSwitch(HookCase):
         os.environ["CDS_USAGE_ALERT"] = "1"
         self.usage(five_hour_pct=90.0)
         self.assertIn("【用量守門（自動）】", self.ctx(self.run_main(self.ups())))
+
+
+# ---------------- P：雲端環境變數開關（0.61.0） ----------------
+class P_EnvSwitches(HookCase):
+    """雲端實測 2026-12-22：改 dispatch-config.json 旗標會讓 uninstall 留檔、重裝不接管 → 開關改讀 CDS_* 環境變數。"""
+    NAMES = ("CDS_TASKCHECK", "CDS_SUBAGENT_BRIEF", "CDS_PROCCHECK", "CDS_PROJECT_AUTO")
+
+    def setUp(self):
+        super().setUp()
+        for n in self.NAMES:
+            self.addCleanup(os.environ.pop, n, None)
+            os.environ.pop(n, None)
+
+    def test_default_on(self):
+        self.assertTrue(self.ug._task_check(str(self.proj))[0])
+        self.assertTrue(self.ug._sub_cfg(str(self.proj))["enabled"])
+        pa = self.ug._pa_config(str(self.proj))
+        self.assertTrue(pa["autoInit"] and pa["autoAudit"])
+
+    def test_env_zero_turns_off(self):
+        for n in self.NAMES:
+            os.environ[n] = "0"
+        self.assertFalse(self.ug._task_check(str(self.proj))[0])
+        sub = self.ug._sub_cfg(str(self.proj))
+        self.assertFalse(sub["enabled"])
+        self.assertTrue(sub["guard"], "只關開工補充，交報告守門照常")
+        pa = self.ug._pa_config(str(self.proj))
+        self.assertFalse(pa["autoInit"] or pa["autoAudit"])
+        self.assertEqual(pa["claudeMdMaxKB"], 20, "健康檢查門檻不受影響")
+        self.assertIsNone(self.ug.proc_msg(str(self.proj), "s", {}))
+
+    def test_other_values_keep_config(self):
+        os.environ["CDS_TASKCHECK"] = "1"
+        self.assertTrue(self.ug._task_check(str(self.proj))[0])
