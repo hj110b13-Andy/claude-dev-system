@@ -437,7 +437,7 @@ def _record_usage(info: dict) -> bool:
     for win in ("five_hour", "seven_day"):
         w = uw.get(win) or ({"utilization": info.get("utilization"), "resetsAt": info.get("resetsAt")} if info.get("rateLimitType") == win else {})
         if isinstance(w.get("utilization"), (int, float)):
-            rl[win] = {"used_percentage": float(w["utilization"]) * 100, "resets_at": w.get("resetsAt")}
+            rl[win] = {"used_percentage": round(float(w["utilization"]) * 100, 1), "resets_at": w.get("resetsAt")}  # 0.28*100 會變 28.000000000000004（雲端實測）
     if not rl:
         return False
     try:
