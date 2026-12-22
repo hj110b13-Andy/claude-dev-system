@@ -33,6 +33,7 @@ exit 0
 | `CDS_GATE` | 兩道關卡（動手前確認、回答檢查） | 開工腳本 `gate.py off` |
 | `CDS_HOOKS` | 整支 hook（下面這些全停） | 開工腳本 `web --usage-guard off` |
 | `CDS_USAGE_ALERT` | 只關用量門檻提醒 | hook 直接讀 |
+| （設定）`usageRelay` | 容器裡的 claude 沒登入時改問自己的主機讀用量（0.68.0；dispatch-config.json，雲端由 secrets 照抄） | gate 直接讀 |
 | `CDS_USAGE_CLAUDE_P` | 讀不到用量端點時不叫 `claude -p` 讀用量（0.66.0） | hook 直接讀 |
 | `CDS_TASKCHECK` | 背景任務巡檢 | hook 直接讀 |
 | `CDS_SUBAGENT_BRIEF` | agent 開工補充（交報告守門照常） | hook 直接讀 |

@@ -2,6 +2,13 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.68.0（2026-12-23）
+
+使用者選「方法 2」（Duet 容器的 claude 回「Claude Code isn't signed in inside this container」，讀不到用量），並要到期前提醒。
+- `gate.usage_from_relay()`：claude -p 讀不到用量時，改問 dispatch-config.json `usageRelay` 設定的主機（使用者自己的 Oracle 東京主機，經 Cloudflare Worker 一般網域）。用 secrets 裡的 SSH 私鑰簽「usage|秒數」，不另存密鑰；主機用 `claude setup-token` 的一年期權杖讀回應標頭的用量。usage.json 記 source=relay 與 relay_renew_by。
+- 主機權杖到期前 30 天，UserPromptSubmit 每天注入一次【用量中繼權杖（hook）】。
+- 測試：`test_gate.py` UsageRelay、`test_hooks_audit.py` R_RelayRenew；test_gate 的 Base 連 HOME 也換到暫存（這次寫測試時曾覆蓋本機 dispatch-config.json，已從 secrets 備份還原）。
+
 ## 0.67.0（2026-12-23）
 
 使用者：「可以不要一直更正嗎?一開始就寫好不就好了嗎?一直更正他媽的很亂啊」「為什麼每次都要重開才會生效…能不能用成不重開原本的繼續也能生效」。

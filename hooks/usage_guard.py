@@ -15,7 +15,7 @@
   （【動手前確認（hook）】）；MessageDisplay 扣住整則回答、檢查過才顯示，Stop 退回重寫（【回答檢查（hook）】）。
 會注入的標籤：【用量守門（自動）】【專案自動化（hook）】【全域系統對照（hook）】【專案健康檢查（hook）】【殘留程序（hook）】【延後工作（hook）】
 【磁碟清理（hook）】【看板逾時提醒（自動）】【改到安裝副本（hook）】【背景任務巡檢（hook）】【波及範圍（hook）】【共用工作目錄（hook）】
-【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】【送出前檢查（hook）】【搜尋工具（hook）】【上一則回覆檢查（hook）】【動手前確認（hook）】【回答檢查（hook）】。
+【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】【送出前檢查（hook）】【搜尋工具（hook）】【上一則回覆檢查（hook）】【動手前確認（hook）】【回答檢查（hook）】【回答先檢查（hook）】【用量中繼權杖（hook）】。
 狀態檔都在 <CLAUDE_HOME>/state，JSON 狀態一律經 _atomic_write_json／_save_json_state 寫（鎖＋合併＋原子替換，健檢 HK-01／HK-02）。
 
 用量守門：
@@ -2667,6 +2667,15 @@ def main():
         msgs.append("【用量守門（自動）】" + "、".join(hit) + "。主 agent：依全域規則「用量收尾」執行收尾"
                     "（不再派新 agent、列出已完成與未完成、通知執行中的 agent 收尾、更新專案的交接紀錄、推送）。"
                     "子 agent：把可運作的部分 commit、未完成改動存 patch，回報 main 後結束。")
+    if event == "UserPromptSubmit" and s.get("relay_renew_by"):  # 0.68.0：讀用量的主機權杖一年到期，前 30 天每天提醒一次
+        try:
+            left = (time.mktime(time.strptime(s["relay_renew_by"], "%Y-%m-%d")) - now) / 86400
+        except (TypeError, ValueError):
+            left = 999
+        if left <= 30 and now - s.get("relay_renew_alerted_at", 0) >= 86400:
+            s["relay_renew_alerted_at"] = now
+            msgs.append(f"【用量中繼權杖（hook）】讀用量的主機權杖 {s['relay_renew_by']} 到期（剩 {max(0, int(left))} 天）。請使用者在電腦重跑 "
+                        "`claude setup-token`，再照 oracle-cloud-claude-vm PROGRESS 的指令傳到主機，並更新金鑰總表與 secrets。")
     if event == "UserPromptSubmit":
         dt = _gate("draft_tip", payload)  # 0.67.0：畫面扣不住的對話，提醒送出前先檢查草稿
         if dt:

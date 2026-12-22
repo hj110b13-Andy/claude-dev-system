@@ -901,3 +901,20 @@ class Q_UsageViaClaudeP(HookCase):
             os.environ["CDS_USAGE_ALERT"] = "0"
             self.real(False)
             popen.assert_not_called()
+
+
+class R_RelayRenew(HookCase):
+    """0.68.0：讀用量的主機權杖一年到期，前 30 天每天提醒一次（使用者 12/23 要到期提醒）。"""
+
+    def ups(self):
+        return {"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": str(self.proj)}
+
+    def test_reminds_once_a_day_within_30_days(self):
+        soon = time.strftime("%Y-%m-%d", time.localtime(time.time() + 10 * 86400))
+        self.usage(relay_renew_by=soon)
+        self.assertIn("【用量中繼權杖（hook）】", self.ctx(self.run_main(self.ups())))
+        self.assertNotIn("用量中繼權杖", self.ctx(self.run_main(self.ups())), "同一天只提醒一次")
+
+    def test_silent_when_far(self):
+        self.usage(relay_renew_by="2999-01-01")
+        self.assertNotIn("用量中繼權杖", self.ctx(self.run_main(self.ups())))

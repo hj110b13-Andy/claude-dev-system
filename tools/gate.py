@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -29,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 HOME = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
@@ -391,13 +393,13 @@ def refresh_usage(timeout: int = 60) -> bool:
     使用者 12/22：「請想辦法讓第 4 項用量提醒在沒有 .credentials.json 的雲端也能讀到用量」。有記到回 True。"""
     exe = claude_exe()
     if not exe:
-        return False
+        return usage_from_relay()
     try:
         r = subprocess.run(_claude_p_args(exe, "haiku", "只回 1"), input=b"1", capture_output=True, timeout=timeout, env=_child_env(),
                            cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception as e:  # noqa: BLE001
         log(f"讀用量失敗 {type(e).__name__}: {e}")
-        return False
+        return usage_from_relay()
     got = False
     for line in r.stdout.decode("utf-8", "replace").splitlines():
         line = line.strip()
@@ -411,7 +413,77 @@ def refresh_usage(timeout: int = 60) -> bool:
             got = _record_usage(o.get("rate_limit_info") or {}) or got
     if not got:
         log(f"讀用量沒拿到 rate_limit_event rc={r.returncode} {r.stderr.decode('utf-8', 'replace')[-200:]!r}")
+        got = usage_from_relay()  # 0.68.0：容器裡的 claude 沒登入（Duet）就改問使用者自己的主機
     return got
+
+
+def _relay_cfg() -> dict | None:
+    """dispatch-config.json 的 usageRelay：{"url", "keyRepo", "keyPath"}（使用者自己的設定，雲端由 secrets 照抄；repo 預設沒有）。"""
+    try:
+        c = json.loads((HOME / "claude-dev-system" / "config" / "dispatch-config.json").read_text(encoding="utf-8")).get("usageRelay")
+    except (OSError, ValueError):
+        return None
+    return c if isinstance(c, dict) and c.get("url") and c.get("keyRepo") and c.get("keyPath") else None
+
+
+def usage_from_relay(timeout: int = 40) -> bool:
+    """0.68.0：容器裡的 claude 沒登入（Duet 實測「Claude Code isn't signed in inside this container」）時，改問使用者自己的主機。
+    主機用 setup-token 權杖讀回應標頭的用量；這裡用 secrets 裡的 SSH 私鑰簽「usage|秒數」（ssh-keygen -Y sign -n mis-relay），不另存密鑰。
+    使用者 12/23 選「方法 2」，並要到期前提醒。有記到回 True。"""
+    cfg = _relay_cfg()
+    if not cfg or not shutil.which("ssh-keygen") or not shutil.which("gh"):
+        return False
+    import urllib.request
+    with tempfile.TemporaryDirectory() as td:
+        key = Path(td) / "k"
+        try:
+            r = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw", f"repos/{cfg['keyRepo']}/contents/{cfg['keyPath']}"],
+                               capture_output=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if r.returncode or not r.stdout:
+                log("用量中繼：讀不到簽章金鑰")
+                return False
+            key.write_bytes(r.stdout)
+            key.chmod(0o600)
+            ts = str(int(time.time()))
+            s = subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(key), "-n", "mis-relay"], input=f"usage|{ts}".encode(),
+                               capture_output=True, timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if s.returncode or not s.stdout:
+                log("用量中繼：簽章失敗")
+                return False
+            req = urllib.request.Request(cfg["url"], headers={"X-Ts": ts, "X-Sig": base64.b64encode(s.stdout).decode(), "User-Agent": "claude-dev-system"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                d = json.loads(resp.read().decode("utf-8"))
+        except Exception as e:  # noqa: BLE001
+            log(f"用量中繼失敗 {type(e).__name__}: {e}")
+            return False
+    rl = {}
+    for win in ("five_hour", "seven_day"):
+        if isinstance(d.get(win + "_pct"), (int, float)):
+            at = d.get(win + "_resets_at")
+            try:
+                at = int(datetime.fromisoformat(at).timestamp()) if at else None
+            except ValueError:
+                at = None
+            rl[win] = {"used_percentage": float(d[win + "_pct"]), "resets_at": at}
+    if not rl:
+        return False
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import statusline_usage as su
+        p = str(STATE.parent / "usage.json")
+        try:
+            state = json.loads(Path(p).read_text(encoding="utf-8")) or {}
+        except (OSError, ValueError):
+            state = {}
+        new = su.merge(state, rl, time.time())
+        new["source"] = "relay"
+        if d.get("renew_by"):
+            new["relay_renew_by"] = d["renew_by"]
+        su.save(p, new)
+        return True
+    except Exception as e:  # noqa: BLE001
+        log(f"用量中繼記錄失敗 {type(e).__name__}: {e}")
+        return False
 
 
 def ask_model(model: str, system: str, body: str) -> dict | None:

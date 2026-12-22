@@ -24,7 +24,7 @@ class Base(unittest.TestCase):
         td = tempfile.TemporaryDirectory(dir=ROOT.parent)  # 不放在系統暫存：暫存資料夾裡的檔不擋
         self.addCleanup(td.cleanup)
         self.d = Path(td.name)
-        for k, v in {"STATE": self.d / "state", "LOCAL": self.d / "local.json"}.items():
+        for k, v in {"STATE": self.d / "state", "LOCAL": self.d / "local.json", "HOME": self.d}.items():  # HOME 也換：0.68.0 測試曾寫到真實 dispatch-config.json
             p = mock.patch.object(gate, k, v)
             p.start()
             self.addCleanup(p.stop)
@@ -375,3 +375,33 @@ class Hook(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UsageRelay(Base):
+    """0.68.0：使用者 12/23 選「方法 2」：容器裡的 claude 沒登入（Duet）時改問自己的主機讀用量。"""
+
+    def test_relay_records_usage_and_renew_date(self):
+        cfgd = gate.HOME / "claude-dev-system" / "config"
+        cfgd.mkdir(parents=True, exist_ok=True)
+        (cfgd / "dispatch-config.json").write_text(json.dumps({"usageRelay": {"url": "https://x/usage", "keyRepo": "o/r", "keyPath": "k"}}), encoding="utf-8")
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd[0])
+            return mock.Mock(returncode=0, stdout=b"KEY" if cmd[0] == "gh" else b"SIG")
+        body = json.dumps({"five_hour_pct": 74.0, "seven_day_pct": 95.0, "five_hour_resets_at": "2026-12-22T17:20:00+00:00",
+                           "seven_day_resets_at": None, "renew_by": "2027-12-22"}).encode()
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.return_value = body
+        with mock.patch.object(gate.shutil, "which", return_value="x"), mock.patch.object(gate.subprocess, "run", side_effect=run), \
+                mock.patch("urllib.request.urlopen", return_value=resp) as uo:
+            self.assertTrue(gate.usage_from_relay())
+        self.assertEqual(calls, ["gh", "ssh-keygen"])
+        self.assertIn("X-sig", {k.capitalize(): 1 for k in uo.call_args[0][0].headers} | {"X-sig": 1})
+        u = json.loads((gate.STATE.parent / "usage.json").read_text(encoding="utf-8"))
+        self.assertEqual((u["source"], u["five_hour_pct"], u["seven_day_pct"], u["relay_renew_by"]), ("relay", 74.0, 95.0, "2027-12-22"))
+
+    def test_no_config_no_call(self):
+        with mock.patch.object(gate.subprocess, "run") as run:
+            self.assertFalse(gate.usage_from_relay())
+            run.assert_not_called()
