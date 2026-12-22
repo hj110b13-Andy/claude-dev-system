@@ -201,6 +201,13 @@ class Reply(Base):
         self.assertIn("沒查過", self.stop()["reason"])
         self.assertEqual(self.asked.call_count, 1)  # Stop 用同一份結果，不再問一次；Stop 用同一份結果，不再問一次
 
+    def test_bad_reply_stays_visible_when_screen_streams(self):
+        """0.66.1：VS Code 邊產生邊顯示（held=False）時，沒通過的回答不可清空（使用者 12/22：「出現一下就消失了」），改由 Stop 要「更正：」。"""
+        self.model(BAD)
+        with mock.patch.object(gate, "_streams_live", return_value=True):
+            self.assertEqual(self.show(), self.TEXT)
+            self.assertIn("更正", self.stop()["reason"])
+
     def test_model_failure_lets_reply_through_but_says_so(self):
         self.model(None)
         shown = self.show()

@@ -623,8 +623,8 @@ def display(payload: dict) -> dict | None:
     v = check_reply(sid, payload.get("transcript_path") or "", text)
     if v.get("skipped"):
         return {"displayContent": "⚠ 這則回答沒有經過檢查（檢查用的模型叫不到，原因記在 ~/.claude/state/gate/gate.log）\n\n" + text}
-    if v["ok"]:
-        return {"displayContent": text}
+    if v["ok"] or not held(sid):  # 0.66.1：畫面扣不住（邊產生邊顯示）時清空只會讓已看到的字消失，留原文、由 Stop 要一段「更正：」
+        return {"displayContent": text}  # 使用者 12/22：「為什麼你傳過的字我vs code都看不到?出現一下就消失了」
     st = load(sid)
     if st["rejects"] >= MAX_REJECT:
         return {"displayContent": "⚠ 這則回答改了 " + str(MAX_REJECT) + " 次仍有沒通過檢查的地方："

@@ -2,6 +2,12 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.66.1（2026-12-22）
+
+使用者：「為什麼你傳過的字我vs code都看不到?出現一下就消失了，你是不是把全域優化系統改壞了?」
+- 根因：0.63.0 讓畫面扣不住（邊產生邊顯示）的對話只補「更正：」，但 MessageDisplay 那關沒跟著改，沒通過的回答仍換成空白，使用者看到字出現又消失、連要他決定的問題都看不到。
+- 修正：`gate.display` 在 held=False 時沒通過也照原文顯示，由 Stop 要一段「更正：」。測試 `test_gate.py` Reply.test_bad_reply_stays_visible_when_screen_streams。
+
 ## 0.66.0（2026-12-22）
 
 使用者：「請想辦法讓第 4 項用量提醒在沒有 .credentials.json 的雲端也能讀到用量」（Duet 頻道主機實測：有 `claude` 2.1.355、沒有 `.credentials.json`，`usage_guard.py --print` 讀不到用量）。
