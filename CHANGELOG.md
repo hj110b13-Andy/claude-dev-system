@@ -2,6 +2,13 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.66.0（2026-12-22）
+
+使用者：「請想辦法讓第 4 項用量提醒在沒有 .credentials.json 的雲端也能讀到用量」（Duet 頻道主機實測：有 `claude` 2.1.355、沒有 `.credentials.json`，`usage_guard.py --print` 讀不到用量）。
+- `tools/gate.py` 加 `refresh_usage()` 與子指令 `usage`：叫一次最小的 `claude -p`（haiku、只回 1），從 stream-json 的 `rate_limit_event` 記進 usage.json；不再靠回答檢查剛好有跑。電腦實測約 3.8 秒、0.00008 美元，拿到 5h／7d。
+- `usage_guard.py` 讀不到用量端點時：`--print` 當場叫並印新數字；hook 在背景叫（不拖慢對話），每個 checkTtl 最多一次。關掉用量提醒（`CDS_USAGE_ALERT=0`）或設 `CDS_USAGE_CLAUDE_P=0` 就不叫。
+- 回答檢查與讀用量共用同一份 `claude -p` 參數與環境（`_claude_p_args`、`_child_env`）。測試：`tests/test_hooks_audit.py` Q 組；既有用暫存家目錄跑 hook 的測試設 `CDS_USAGE_CLAUDE_P=0`，不在測試裡真的叫 claude。
+
 ## 0.65.1（2026-12-22）
 
 - `usage_guard.py --print` 抓不到用量端點時，改顯示已存的用量與來源（雲端實測：usage.json 有 claude-p 記的 5h 59%／7d 71%，--print 卻只印「讀不到」）。門檻判斷原本就讀已存的數字，不受影響。

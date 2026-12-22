@@ -371,15 +371,55 @@ def claude_exe() -> str | None:
     return shutil.which("claude") or (str(ext[-1]) if ext else None)
 
 
+def _child_env() -> dict:
+    """叫 claude -p 用的環境（回答檢查與讀用量共用）。"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE_MESSAGING")}
+    env["CDS_GATE_OFF"] = "1"
+    env["DISABLE_PROMPT_CACHING"] = "1"  # 每次內容都不同，快取寫入反而貴一倍（2026-12-22 實測 $0.064→$0.035）
+    env["MAX_THINKING_TOKENS"] = "0"  # 2026-12-22 實測：開長思考每則多 5～10 秒，抓錯能力沒有變好
+    return env
+
+
+def _claude_p_args(exe: str, model: str, system: str) -> list:
+    return [exe, "-p", "--model", model, "--system-prompt", system, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+            "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
+
+
+def refresh_usage(timeout: int = 60) -> bool:
+    """0.66.0：沒有登入憑證（~/.claude/.credentials.json）的雲端讀用量。叫一次最小的 claude -p（haiku、只回 1），
+    從 stream-json 的 rate_limit_event 記進 usage.json。2026-12-22 電腦實測：約 3.8 秒、0.00008 美元，拿到 5h／7d。
+    使用者 12/22：「請想辦法讓第 4 項用量提醒在沒有 .credentials.json 的雲端也能讀到用量」。有記到回 True。"""
+    exe = claude_exe()
+    if not exe:
+        return False
+    try:
+        r = subprocess.run(_claude_p_args(exe, "haiku", "只回 1"), input=b"1", capture_output=True, timeout=timeout, env=_child_env(),
+                           cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception as e:  # noqa: BLE001
+        log(f"讀用量失敗 {type(e).__name__}: {e}")
+        return False
+    got = False
+    for line in r.stdout.decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if o.get("type") == "rate_limit_event":
+            got = _record_usage(o.get("rate_limit_info") or {}) or got
+    if not got:
+        log(f"讀用量沒拿到 rate_limit_event rc={r.returncode} {r.stderr.decode('utf-8', 'replace')[-200:]!r}")
+    return got
+
+
 def ask_model(model: str, system: str, body: str) -> dict | None:
     """叫一次模型，回 {"ok":…, "problems":[…]}；叫不到、逾時、格式不對回 None。"""
     exe = claude_exe()
     if not exe:
         return None
-    env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE_MESSAGING")}
-    env["CDS_GATE_OFF"] = "1"
-    env["DISABLE_PROMPT_CACHING"] = "1"  # 每次內容都不同，快取寫入反而貴一倍（2026-12-22 實測 $0.064→$0.035）
-    env["MAX_THINKING_TOKENS"] = "0"  # 2026-12-22 實測：開長思考每則多 5～10 秒，抓錯能力沒有變好
+    env = _child_env()
     for attempt in (1, 2):
         v = _ask_once(exe, env, model, system, body)
         if v is not None:
@@ -388,7 +428,7 @@ def ask_model(model: str, system: str, body: str) -> dict | None:
     return None
 
 
-def _record_usage(info: dict) -> None:
+def _record_usage(info: dict) -> bool:
     """0.65.0：claude -p 的 stream-json 輸出有 rate_limit_event（官方 Agent SDK 文件 RateLimitInfo：utilization 0～1、resetsAt Unix 秒），
     寫進 hook 讀的 state/usage.json。雲端沒有登入憑證、網頁版不跑狀態列，原本讀不到用量（2026-12-22 實測）；回答檢查每則都會呼叫
     claude -p，順便記下來就不用多花錢。2026-12-22 電腦實測：這裡拿到 5h 57%／7d 71%，和用量端點讀到的完全相同。"""
@@ -397,9 +437,9 @@ def _record_usage(info: dict) -> None:
     for win in ("five_hour", "seven_day"):
         w = uw.get(win) or ({"utilization": info.get("utilization"), "resetsAt": info.get("resetsAt")} if info.get("rateLimitType") == win else {})
         if isinstance(w.get("utilization"), (int, float)):
-            rl[win] = {"used_percentage": float(w["utilization"]) * 100, "resets_at": w.get("resetsAt")}
+            rl[win] = {"used_percentage": round(float(w["utilization"]) * 100, 1), "resets_at": w.get("resetsAt")}  # 0.28*100 會變 28.000000000000004（雲端實測）
     if not rl:
-        return
+        return False
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import statusline_usage as su  # 同一份寫法（usage_guard 讀的欄位）
@@ -411,8 +451,10 @@ def _record_usage(info: dict) -> None:
         new = su.merge(state, rl, time.time())
         new["source"] = "claude-p"
         su.save(p, new)
+        return True
     except Exception as e:  # noqa: BLE001  記不到用量不影響檢查
         log(f"usage 記錄失敗 {type(e).__name__}: {e}")
+        return False
 
 
 def _parse_stream(text: str) -> dict:
@@ -439,8 +481,7 @@ def _ask_once(exe: str, env: dict, model: str, system: str, body: str) -> dict |
     t0 = time.time()
     r = None
     try:
-        r = subprocess.run([exe, "-p", "--model", model, "--system-prompt", system, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
-                            "--no-session-persistence", "--output-format", "stream-json", "--verbose"],
+        r = subprocess.run(_claude_p_args(exe, model, system),
                            input=body.encode("utf-8"), capture_output=True, timeout=MODEL_TIMEOUT,
                            env=env, cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         d = _parse_stream(r.stdout.decode("utf-8", "replace"))
@@ -818,7 +859,7 @@ def main(argv=None) -> int:
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["begin", "quick", "confirm", "format", "sentences", "status", "on", "off", "vscode-setup", "vscode-remove"])
+    ap.add_argument("cmd", choices=["begin", "quick", "confirm", "format", "sentences", "status", "on", "off", "vscode-setup", "vscode-remove", "usage"])
     ap.add_argument("file", nargs="?")
     ap.add_argument("--do")
     ap.add_argument("--files", default="")
@@ -827,6 +868,8 @@ def main(argv=None) -> int:
     ap.add_argument("--session")
     a = ap.parse_args(argv)
     sid = _sid(a.session)
+    if a.cmd == "usage":  # 0.66.0：usage_guard 在背景叫這個讀用量（沒有登入憑證的雲端）
+        sys.exit(0 if refresh_usage() else 1)
     if a.cmd == "format":
         print(FORMAT)
     elif a.cmd == "sentences":

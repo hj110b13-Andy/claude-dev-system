@@ -33,6 +33,7 @@ exit 0
 | `CDS_GATE` | 兩道關卡（動手前確認、回答檢查） | 開工腳本 `gate.py off` |
 | `CDS_HOOKS` | 整支 hook（下面這些全停） | 開工腳本 `web --usage-guard off` |
 | `CDS_USAGE_ALERT` | 只關用量門檻提醒 | hook 直接讀 |
+| `CDS_USAGE_CLAUDE_P` | 讀不到用量端點時不叫 `claude -p` 讀用量（0.66.0） | hook 直接讀 |
 | `CDS_TASKCHECK` | 背景任務巡檢 | hook 直接讀 |
 | `CDS_SUBAGENT_BRIEF` | agent 開工補充（交報告守門照常） | hook 直接讀 |
 | `CDS_PROCCHECK` | 殘留程序提醒 | hook 直接讀 |
@@ -46,6 +47,6 @@ exit 0
 
 ## 雲端的限制（照實記）
 
-- 用量（0.65.0）：雲端沒有登入憑證檔、沒有 OAuth token 變數、網頁版不執行狀態列；改由回答檢查呼叫 `claude -p`（stream-json）時讀 `rate_limit_event` 寫進 usage.json。回答檢查關掉（CDS_GATE=0）時就讀不到。
+- 用量（0.65.0）：雲端沒有登入憑證檔、沒有 OAuth token 變數、網頁版不執行狀態列；改由回答檢查呼叫 `claude -p`（stream-json）時讀 `rate_limit_event` 寫進 usage.json。回答檢查關掉（CDS_GATE=0）時就讀不到。〔0.66.0 改：讀不到端點時 usage_guard 自己叫一次最小的 `claude -p`（haiku）讀用量，`--print` 當場等、hook 在背景跑，不再依賴回答檢查〕
 - 開新對話選了專案時，環境「存放庫」裡的 secrets 不會一起掛上：開工腳本會用【雲端金鑰（hook）】請 Claude 自己 add_repo 再重跑 start。
 - 電腦改了用量門檻或派工表，要把 `~/.claude/claude-dev-system/config/dispatch-config.json` 再複製到 secrets repo 的 `claude-dev-system/`，雲端才會跟上。

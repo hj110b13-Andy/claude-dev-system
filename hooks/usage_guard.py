@@ -2527,6 +2527,31 @@ def _gate(fn, payload):
         return None
 
 
+def _usage_via_claude_p(sync):
+    """0.66.0：用量端點讀不到（雲端沒有 ~/.claude/.credentials.json）就叫 tools/gate.py usage（最小 claude -p 的 rate_limit_event）。
+    --print 當場等結果；hook 在背景跑、不拖慢對話（約 4 秒），結果下次 hook 讀 usage.json。只在讀端點失敗、也就是每個 checkTtl 最多一次。
+    關掉用量門檻提醒（CDS_USAGE_ALERT=0 或 usageAlert=false）就不叫，省呼叫。"""
+    if env_off("USAGE_CLAUDE_P") or (not usage_alert_enabled() and not sync):  # CDS_USAGE_CLAUDE_P=0 關掉這條（測試也用它）
+        return False
+    gate = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "gate.py")
+    if not os.path.exists(gate):
+        return False
+    import subprocess  # 用到才載入（hook 啟動時間）
+    cmd = [sys.executable, gate, "usage"]
+    try:
+        if sync:
+            return _tool_mod("gate").refresh_usage()
+        kw = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        if os.name == "nt":
+            kw["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP：不跟著 hook 結束、不開視窗
+        else:
+            kw["start_new_session"] = True
+        subprocess.Popen(cmd, **kw)
+    except Exception as e:  # noqa: BLE001
+        _hook_debug("usage.claude_p", {"error": repr(e)[:300]})
+    return False
+
+
 def main():
     printing = "--print" in sys.argv
     event = ""
@@ -2608,8 +2633,11 @@ def main():
             s["fetched_at"] = now  # 失敗也記時間：下次要等 checkTtl 才再試（退避）
             s["fetch_failed_at"] = now
             save_state(s)
+            refreshed = _usage_via_claude_p(printing)
+            if refreshed:
+                s = load_state()
             if printing:
-                print("讀不到用量端點（沒有登入憑證、離線或端點改版）；下次 hook 會在 TTL 後再試")
+                print("讀不到用量端點（沒有登入憑證、離線或端點改版）；" + ("已改用 claude -p 讀到用量" if refreshed else "下次 hook 會在 TTL 後再試"))
                 if s.get("five_hour_pct") is not None:  # 0.65.1：雲端改由回答檢查的 claude -p 記用量，--print 也要顯示存好的數字
                     print(f"已存的用量（來源 {s.get('source', '用量端點')}）：5 小時 {s.get('five_hour_pct'):.0f}%（重置 {s.get('five_hour_resets_at')}）；"
                           f"7 天 {s.get('seven_day_pct') or 0:.0f}%（重置 {s.get('seven_day_resets_at')}）")
