@@ -208,6 +208,30 @@ class Reply(Base):
             self.assertEqual(self.show(), self.TEXT)
             self.assertIn("更正", self.stop()["reason"])
 
+    def test_draft_check_then_send_reuses_verdict(self):
+        """0.67.0：使用者 12/23「可以不要一直更正嗎?一開始就寫好不就好了嗎」：送出前先檢查草稿，通過的送出後不再判、不再要更正。"""
+        f = self.d / "draft.md"
+        f.write_text(self.TEXT, encoding="utf-8")
+        self.model(BAD)
+        self.assertEqual(gate.draft_check("s", str(f)), 1)
+        self.model(None)
+        good = "改好的版本：" + self.TEXT
+        f.write_text(good, encoding="utf-8")
+        self.model({"ok": True, "problems": []})
+        self.assertEqual(gate.draft_check("s", str(f)), 0)
+        n = self.asked.call_count
+        self.assertEqual(self.show(good + "\n"), good + "\n")  # 只差空白也沿用
+        self.assertIsNone(self.stop(good))
+        self.assertEqual(self.asked.call_count, n, "送出後不再呼叫模型")
+
+    def test_draft_tip_only_when_screen_streams(self):
+        p = {"session_id": "s", "hook_event_name": "UserPromptSubmit"}
+        with mock.patch.object(gate, "_streams_live", return_value=False):
+            self.assertIsNone(gate.draft_tip(p))
+        gate.save("s2", {**gate.load("s2")})
+        with mock.patch.object(gate, "_streams_live", return_value=True):
+            self.assertIn("gate.py draft", gate.draft_tip({**p, "session_id": "s2"}))
+
     def test_model_failure_lets_reply_through_but_says_so(self):
         self.model(None)
         shown = self.show()

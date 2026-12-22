@@ -669,6 +669,35 @@ def held(sid: str) -> bool:
     return bool(st["held"])
 
 
+DRAFT_TIP = ("【回答先檢查（hook）】這場對話的畫面邊產生邊顯示，送出後才檢查只能再補「更正」。回覆裡有結論、數字、"
+             "「完成／都／只剩／沒問題」這類說法時：先把整則草稿寫到暫存檔，跑 `py -3 ~/.claude/claude-dev-system/tools/gate.py draft <檔>`"
+             "（雲端用 python3），沒通過就改到通過，再把草稿一字不差送出（送出後的檢查直接沿用這次結果，不再花一次）。只有過程說明、問句時不用。")
+
+
+def draft_tip(payload: dict) -> str | None:
+    """0.67.0：畫面扣不住的對話（held=False）每則使用者訊息提醒先檢查草稿。使用者 12/23：「可以不要一直更正嗎?一開始就寫好不就好了嗎」
+    「能不能用成不重開原本的繼續也能生效」——不靠程序參數，已經在跑的對話也立刻生效。"""
+    if payload.get("agent_id") or not enabled("reply"):
+        return None
+    return None if held(payload.get("session_id") or "") else DRAFT_TIP
+
+
+def draft_check(sid: str, path: str) -> int:
+    """gate.py draft <檔>：送出前先用同一套回答檢查判草稿；通過的判定以內容為鍵存起來，送出後 display／stop 直接沿用。"""
+    text = Path(path).read_text(encoding="utf-8")
+    v = check_reply(sid, _transcript(sid) or "", text)
+    if v.get("skipped"):
+        print("檢查用的模型叫不到，這份草稿沒檢查（原因在 ~/.claude/state/gate/gate.log）；照實在回覆裡標明哪些還沒查證")
+        return 0
+    if v["ok"]:
+        print("通過：把這份草稿一字不差送出。")
+        return 0
+    print("沒通過，改草稿後重跑：")
+    for p in v["problems"]:
+        print(f"  -（{p.get('type')}）「{str(p.get('quote'))[:80]}」：{p.get('why')}")
+    return 1
+
+
 NOT_HELD_TIP = "（這場對話是 VS Code 直接啟動、邊產生邊顯示，畫面扣不住；開新對話應該就能先檢查再顯示，但還沒實測。）"
 
 
@@ -859,7 +888,7 @@ def main(argv=None) -> int:
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["begin", "quick", "confirm", "format", "sentences", "status", "on", "off", "vscode-setup", "vscode-remove", "usage"])
+    ap.add_argument("cmd", choices=["begin", "quick", "confirm", "format", "sentences", "status", "on", "off", "vscode-setup", "vscode-remove", "usage", "draft"])
     ap.add_argument("file", nargs="?")
     ap.add_argument("--do")
     ap.add_argument("--files", default="")
@@ -870,6 +899,10 @@ def main(argv=None) -> int:
     sid = _sid(a.session)
     if a.cmd == "usage":  # 0.66.0：usage_guard 在背景叫這個讀用量（沒有登入憑證的雲端）
         sys.exit(0 if refresh_usage() else 1)
+    if a.cmd == "draft":
+        if not a.file:
+            ap.error("draft 要給草稿檔")
+        return draft_check(sid, a.file)
     if a.cmd == "format":
         print(FORMAT)
     elif a.cmd == "sentences":

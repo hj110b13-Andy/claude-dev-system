@@ -2667,6 +2667,10 @@ def main():
         msgs.append("【用量守門（自動）】" + "、".join(hit) + "。主 agent：依全域規則「用量收尾」執行收尾"
                     "（不再派新 agent、列出已完成與未完成、通知執行中的 agent 收尾、更新專案的交接紀錄、推送）。"
                     "子 agent：把可運作的部分 commit、未完成改動存 patch，回報 main 後結束。")
+    if event == "UserPromptSubmit":
+        dt = _gate("draft_tip", payload)  # 0.67.0：畫面扣不住的對話，提醒送出前先檢查草稿
+        if dt:
+            msgs.append(dt)
     if event == "UserPromptSubmit":  # 專案自動化：每則提示都判定，但同一場對話同一資料夾只注入一次
         pa = project_auto_msg(hook_cwd, payload.get("session_id"))
         if pa:

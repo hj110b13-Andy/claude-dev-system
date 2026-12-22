@@ -56,6 +56,10 @@ class HookCase(unittest.TestCase):
             self.fetch_calls.append(1)
             return self.fetch_result
         self.ug.fetch = fake_fetch
+        env = mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.home)})  # hook 載入的 tools/gate.py 也用暫存家目錄，不讀寫真實狀態檔
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("CLAUDE_PID", None)  # 不讀跑測試的這場對話真正的 Claude 程序（0.67.0 會依它判斷畫面能不能扣住）；env.stop 會還原
         self.claude_p_calls = []
         self.ug._usage_via_claude_p = lambda sync: self.claude_p_calls.append(sync) or False  # 不在測試裡真的叫 claude
         self.proj = self.tmp / "proj"
@@ -773,8 +777,9 @@ class N_MainPaths(HookCase):
         self.ug.fetch = boom
         out = self.run_main(self.ups())
         self.assertNotIn("SECRET-TOKEN", json.dumps(out))
-        for f in os.listdir(self.ug.STATE_DIR):
-            self.assertNotIn("SECRET-TOKEN", Path(self.ug.STATE_DIR, f).read_text(encoding="utf-8", errors="replace"), f)
+        for f in Path(self.ug.STATE_DIR).rglob("*"):  # 0.67.0 起 gate 的狀態資料夾也在這裡：連子資料夾一起查
+            if f.is_file():
+                self.assertNotIn("SECRET-TOKEN", f.read_text(encoding="utf-8", errors="replace"), str(f))
 
 
 if __name__ == "__main__":
