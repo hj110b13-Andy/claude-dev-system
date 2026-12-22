@@ -959,3 +959,20 @@ class T_HandoffNote(HookCase):
         with mock.patch.dict(os.environ, {"CDS_HOOK_TEST": "1"}), mock.patch.object(self.ug, "_gate", return_value=None) as g:
             self.run_main(self.ups("測試"))
         self.assertNotIn("heard", [c.args[0] for c in g.call_args_list])
+
+
+class U_CloudAutoUpdate(HookCase):
+    """0.71.1：已經在跑的雲端對話每小時背景跑 cds-cloud-setup.sh start（使用者 12/23 要求原本的對話也能馬上更新）。"""
+
+    def test_runs_hourly_only_in_cloud(self):
+        (self.home / "cds-cloud-setup.sh").write_text("echo", encoding="utf-8")
+        with mock.patch("subprocess.Popen") as popen:
+            with mock.patch.dict(os.environ, {"CLAUDE_CODE_REMOTE": ""}):
+                self.assertFalse(self.ug.cloud_autoupdate(time.time()))
+            with mock.patch.dict(os.environ, {"CLAUDE_CODE_REMOTE": "true"}):
+                t = time.time()
+                self.assertTrue(self.ug.cloud_autoupdate(t))
+                self.assertFalse(self.ug.cloud_autoupdate(t + 60), "一小時內不重跑")
+                self.assertTrue(self.ug.cloud_autoupdate(t + 3601))
+            self.assertEqual(popen.call_count, 2)
+            self.assertEqual(popen.call_args[0][0][1:], [str(self.home / "cds-cloud-setup.sh"), "start"])

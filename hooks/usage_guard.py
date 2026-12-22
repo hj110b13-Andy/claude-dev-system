@@ -949,6 +949,35 @@ def handoff_note_msg(prompt, cwd):
     return None
 
 
+CLOUD_UPD_STATE = os.path.join(STATE_DIR, "cloud-update.json")
+CLOUD_UPD_EVERY = 3600  # 自己定的：雲端每小時最多檢查一次新版
+
+
+def cloud_autoupdate(now=None):
+    """0.71.1：已經在跑的雲端對話也要更新（使用者 12/23：「一更新或一修改任何設定等，原本的對話也能馬上更新」；
+    實測：雲端對話開工時是 0.65.1，之後發的版本都沒更新到）。雲端（CLAUDE_CODE_REMOTE=true）每小時在背景跑一次
+    cds-cloud-setup.sh start（有新版才更新、套用開關、合併金鑰）；hook 每次都重讀檔案，所以更新完下一次就生效。"""
+    if os.environ.get("CLAUDE_CODE_REMOTE", "").lower() != "true" or env_off("CLOUD_AUTOUPDATE"):
+        return False
+    script = os.path.join(HOME, "cds-cloud-setup.sh")
+    if not os.path.exists(script):
+        return False
+    now = now or time.time()
+    try:
+        st = _load_json_state(CLOUD_UPD_STATE)
+        if now - st.get("at", 0) < CLOUD_UPD_EVERY:
+            return False
+        st["at"] = now
+        _save_json_state(CLOUD_UPD_STATE, st)
+        import subprocess
+        log = open(os.path.join(STATE_DIR, "cloud-update.log"), "a", encoding="utf-8")
+        subprocess.Popen(["bash", script, "start"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        return True
+    except Exception as e:  # noqa: BLE001
+        _hook_debug("cloud_autoupdate", {"error": repr(e)[:300]})
+        return False
+
+
 LANG_STATE = os.path.join(STATE_DIR, "lang-baseline.json")
 
 
@@ -2747,6 +2776,8 @@ def main():
         hm = health_msg(hook_cwd, session_id=payload.get("session_id"))  # 盤點過期、CLAUDE.md／交接紀錄過大：同資料夾同對話每天一次
         if hm:
             msgs.append(hm)
+    if event in ("UserPromptSubmit", "PostToolUse"):
+        cloud_autoupdate(now)  # 0.71.1：雲端已在跑的對話每小時背景檢查新版
     if event in ("UserPromptSubmit", "PostToolUse"):  # 0.70.0：規則檔與語言設定改了，同一輪工作的下一次工具呼叫就提醒（原本等使用者下一則訊息）
         rr = rules_reload_msg(hook_cwd, payload.get("session_id"))  # 0.32.0：對話中途改過 CLAUDE.md → 提醒讀新版（每次修改一次）
         if rr:

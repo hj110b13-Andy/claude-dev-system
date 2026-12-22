@@ -603,6 +603,12 @@ def _clip(s: str, n: int) -> str:
     return s if len(s) <= n else s[:n * 2 // 3] + " …〔中略〕… " + s[-n // 3:]
 
 
+# 0.71.2：固定格式、沒有事實內容的 hook 提醒不放進檢查依據（使用者 12/23：「現在token耗很兇，這也要優化，要做到同時省token又達到我所有的要求」；
+# 實測 146 次回答檢查平均輸入 14,914 token，依據裡每則訊息都重複出現這些提醒）。有事實的（殘留程序 PID、用量數字、規則檔名）照留。
+EVIDENCE_NOISE = ("【回答先檢查（hook）】", "【背景任務巡檢（hook）】", "【送出前檢查（hook）】", "【語言（hook）】", "【全域系統對照（hook）】",
+                  "【專案健康檢查（hook）】", "【記進交接（hook）】")
+
+
 def tool_evidence(transcript: str, limit: int = 14000) -> str:
     """從對話紀錄檔尾往前收工具呼叫與結果，最近的優先；裝不下就標明較舊的已省略。
     14000 字：2026-12-22 用 30 則真實回答比較，和 26000 字抓到的問題相同，費用與秒數較少。"""
@@ -626,7 +632,13 @@ def tool_evidence(transcript: str, limit: int = 14000) -> str:
             continue
         att = d.get("attachment") or {}
         if att.get("type") == "hook_additional_context":  # hook 給的提醒（例如殘留程序的 PID）也是 Claude 看得到的依據
-            s = "  hook 提醒: " + _clip("".join(map(str, att.get("content") or [])), 1200)
+            txt = "".join(map(str, att.get("content") or []))
+            if txt.lstrip().startswith(EVIDENCE_NOISE):  # 照樣算進長度，涵蓋的工具呼叫和以前一樣多，只是不送出這段文字
+                size += len("  hook 提醒: " + _clip(txt, 1200))
+                if size > limit:
+                    return "〔較舊的已省略〕\n" + "\n".join(reversed(out))
+                continue
+            s = "  hook 提醒: " + _clip(txt, 1200)
             if size + len(s) > limit:
                 return "〔較舊的已省略〕\n" + "\n".join(reversed(out))
             out.append(s)
