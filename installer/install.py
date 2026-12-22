@@ -18,6 +18,7 @@ web 子命令（改本機偏好；偏好存 <CLAUDE_HOME>/claude-dev-system/conf
   --add-key 名稱=值  在這個名稱再加一把（不動原有的）   --del-key 名稱=序號  刪掉第幾把（從 1 算；--show 列把數）
   --env 鍵=值       覆寫 env 值                   --off  關閉聯網來源並移除   --show  只顯示不套用
   --key-mode 名稱=fallback|always|free   fallback（預設）：免金鑰版與 <名稱>-key 金鑰版並存、規則先用免金鑰；always：只用金鑰版；free：只用免金鑰版（金鑰留著不用，少一個伺服器省 token）
+  --usage-alert on|off              只開關用量門檻提醒（hook 其他功能照常；環境變數 CDS_USAGE_ALERT=0 也能關）
   --usage-guard on|off              開關用量守門 hook（立即同步 settings.json；off：移除且之後 update 也不註冊；規則仍在；加 --show 時只存偏好）
 video 子命令：不帶參數＝啟用（pip 安裝並登記）；--off 取消登記；--show 只檢查依賴與金鑰
 devtools 子命令：不帶參數＝啟用（markitdown＋LSP 外掛，設定在 config/devtools.json）；--off 取消登記（不解除安裝）；--show 只檢查
@@ -68,6 +69,7 @@ def main(argv=None) -> int:
     ap.add_argument("--disable", action="append", default=[], metavar="MCP名稱")
     ap.add_argument("--env", action="append", default=[], metavar="鍵=值")
     ap.add_argument("--key-mode", action="append", default=[], metavar="名稱=fallback|always|free")
+    ap.add_argument("--usage-alert", choices=["on", "off"], help="web 子命令：只開關用量門檻提醒（local.json usageAlert；hook 其他功能照常，立即生效）")
     ap.add_argument("--usage-guard", choices=["on", "off"], help="web 子命令：開關用量守門 hook（立即同步 settings.json；off＝移除且 update 也不註冊）")
     ap.add_argument("--language", metavar="語言", help="web 子命令：設定 settings.json 的回覆語言（例如 繁體中文）；off＝移除本工具寫的值")
     ap.add_argument("--web-transport", choices=["script", "mcp"], help="web 子命令：聯網來源走 tools/websearch.py（script，預設）或註冊成 MCP")
@@ -104,6 +106,8 @@ def main(argv=None) -> int:
         if a.cmd in ("install", "update"):
             code, log = commands.apply(lay, a.python, force=a.force, mode=a.cmd, with_web=True if a.with_web else None,
                                        with_video=True if a.with_video else None, with_devtools=True if a.with_devtools else None)
+        elif a.cmd == "web" and a.usage_alert is not None:
+            code, log = commands.set_usage_alert(lay, a.usage_alert)
         elif a.cmd == "web" and a.language is not None:
             code, log = commands.set_language(lay, a.language)
         elif a.cmd == "web":

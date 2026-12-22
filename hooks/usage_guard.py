@@ -1619,6 +1619,20 @@ SG_QUESTION = ("嗎", "?", "？", "多少", "什麼", "甚麼", "如何", "怎�
 SG_MIN_ANSWER = 200
 
 
+def usage_alert_enabled():
+    """0.60.0 用量門檻提醒的單項開關（使用者 2026-12-22「用量守門開關的範圍比預期大，這可以分開吧」）：
+    只管要不要注入【用量守門（自動）】，其他 hook 功能照常。環境變數 CDS_USAGE_ALERT=0 優先（雲端用環境變數開關，不改檔），
+    其次 local.json usageAlert（預設開）。整支 hook 的總開關仍是 usageGuard。"""
+    env = os.environ.get("CDS_USAGE_ALERT", "").strip().lower()
+    if env:
+        return env not in ("0", "off", "false", "no")
+    try:
+        with open(SG_LOCAL, encoding="utf-8") as f:
+            return bool((json.load(f) or {}).get("usageAlert", True))
+    except Exception:
+        return True
+
+
 def sg_enabled():
     try:
         with open(SG_LOCAL, encoding="utf-8") as f:
@@ -2618,9 +2632,10 @@ def main():
     five = current_pct(s, "five_hour_pct", "five_hour_resets_at", now)  # HK-03：重置時間已過的舊數字不拿來判門檻
     seven = current_pct(s, "seven_day_pct", "seven_day_resets_at", now)
     hit = []
-    if five is not None and five >= lim["fiveHourLimit"]:
+    alert_on = usage_alert_enabled()
+    if alert_on and five is not None and five >= lim["fiveHourLimit"]:
         hit.append(f"5 小時用量 {five:.0f}%（門檻 {lim['fiveHourLimit']:.0f}%）")
-    if seven is not None and seven >= lim["sevenDayLimit"]:
+    if alert_on and seven is not None and seven >= lim["sevenDayLimit"]:
         hit.append(f"7 天用量 {seven:.0f}%（門檻 {lim['sevenDayLimit']:.0f}%，收尾要做詳細版）")
     msgs = []
     if hit and not (event == "PostToolUse" and now - s.get("alerted_at", 0) < lim["alertRepeat"]):

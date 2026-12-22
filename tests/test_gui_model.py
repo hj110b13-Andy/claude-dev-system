@@ -196,6 +196,24 @@ class ReadAndDiff(Base):
         self.apply(f, s)
         self.assertTrue(self.state()["hooks"]["usage_guard"])
 
+    def test_usage_alert_toggle_keeps_hooks(self):
+        """0.60.0：用量門檻提醒單獨關，settings.json 的 hook 照樣註冊（使用者 2026-12-22「這可以分開吧」）。"""
+        s = self.state()
+        f = gm.form_from_state(s)
+        self.apply(f, s)
+        s = self.state()
+        self.assertTrue(s["hooks"]["usage_alert_pref"], "預設開")
+        f = gm.form_from_state(s)
+        f.usage_alert = False
+        self.assertTrue(any("關閉用量門檻提醒" in c.text for c in gm.diff(s, f)))
+        self.assertEqual(self.apply(f, s), 0, "\n".join(self.logs))
+        s = self.state()
+        self.assertFalse(s["hooks"]["usage_alert_pref"])
+        self.assertTrue(s["hooks"]["usage_guard"], "整支 hook 要還在")
+        st = json.loads(self.lay.settings.read_text(encoding="utf-8"))
+        self.assertIn("UserPromptSubmit", st["hooks"])
+        self.assertFalse(gm.export_profile(s, gm.form_from_state(s))["usage_alert"])
+
     def test_source_guard_toggle_writes_local(self):
         s = self.state()
         f = gm.form_from_state(s)

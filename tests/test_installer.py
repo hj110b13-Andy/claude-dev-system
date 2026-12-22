@@ -887,3 +887,20 @@ class SkillOverridesUnits(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UsageAlertSwitch(Base):
+    """0.60.0 `web --usage-alert on|off`：只改 local.json usageAlert，不動 settings.json 的 hook（使用者 2026-12-22「這可以分開吧」）。"""
+
+    def test_off_keeps_hooks_and_on_restores_pref(self):
+        self.install()
+        before = self.settings()["hooks"]
+        code, log = commands.set_usage_alert(self.lay, "off")
+        self.assertEqual(code, 0, "\n".join(log))
+        self.assertEqual(self.settings()["hooks"], before, "hook 條目一字不動")
+        local = json.loads((self.lay.payload / "config" / "local.json").read_text(encoding="utf-8"))
+        self.assertIs(local["usageAlert"], False)
+        self.assertEqual(commands.set_usage_alert(self.lay, "on")[0], 0)
+        local = json.loads((self.lay.payload / "config" / "local.json").read_text(encoding="utf-8"))
+        self.assertIs(local["usageAlert"], True)
+        self.assertEqual(commands.set_usage_alert(self.lay, "maybe")[0], 2)

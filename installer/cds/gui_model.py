@@ -729,7 +729,8 @@ def read_state(lay: Layout, repo: Path = REPO, env=env_status, importer=video.de
                    "default_enabled": chrome_default_enabled(lay)},
         "hooks": {"usage_guard": bool(m and (m.get("settings") or {}).get("hooksAdded")),
                   "usage_guard_pref": bool(local.get("usageGuard", True)),
-                  "source_guard_pref": bool(local.get("sourceGuard", True))},
+                  "source_guard_pref": bool(local.get("sourceGuard", True)),
+                  "usage_alert_pref": bool(local.get("usageAlert", True))},
         "skills": read_skills(lay, repo),
     }
 
@@ -833,6 +834,7 @@ class Form:
     download_dir: str = ""
     chrome_default_enabled: bool | None = None
     usage_guard: bool = True
+    usage_alert: bool = True                           # 0.60.0：只管用量門檻提醒（local.json usageAlert），其他 hook 功能照常
     source_guard: bool = True                          # Stop hook：回覆含年份／數字卻沒「來源」段就退回補一次（local.json sourceGuard）
     task_check: dict = field(default_factory=lambda: dict(DEFAULT_TASK_CHECK))
     sub_brief: dict = field(default_factory=lambda: dict(DEFAULT_SUB_BRIEF))
@@ -846,6 +848,7 @@ def form_from_state(state: dict) -> Form:
     f = Form()
     f.usage_guard = state["hooks"]["usage_guard_pref"]
     f.source_guard = state["hooks"].get("source_guard_pref", True)
+    f.usage_alert = state["hooks"].get("usage_alert_pref", True)
     f.task_check = dict(state.get("task_check") or DEFAULT_TASK_CHECK)
     f.sub_brief = {**DEFAULT_SUB_BRIEF, **(state.get("sub_brief") or {})}
     f.mem_gb = float(state.get("mem_gb", DEFAULT_MEM_GB))
@@ -877,6 +880,7 @@ def preset(form: Form, state: dict, on: bool) -> Form:
     f.devtools_enabled = on
     f.usage_guard = on
     f.source_guard = on
+    f.usage_alert = on
     if on and state["chrome"]["default_enabled"] is not None:
         f.chrome_default_enabled = True
     if not on:
@@ -946,6 +950,8 @@ def diff(state: dict, form: Form) -> list[Change]:
         ch.append(Change("update", f"更新 {state['version']} → {state['repo_version']}"))
     if form.usage_guard != state["hooks"]["usage_guard_pref"]:
         ch.append(Change("guard", "啟用用量守門 hook" if form.usage_guard else "關閉用量守門與整支 hook（移除 settings.json 的 7 個 hook 條目：查證守門、專案自動化等也一起停；規則仍在）"))
+    if form.usage_alert != state["hooks"].get("usage_alert_pref", True):
+        ch.append(Change("usage_alert", "啟用用量門檻提醒（到門檻注入收尾提醒）" if form.usage_alert else "關閉用量門檻提醒（hook 其他功能照常）"))
     if form.source_guard != state["hooks"].get("source_guard_pref", True):
         ch.append(Change("source_guard", "啟用查證守門（回覆含年份／數字卻沒「來源」段就退回補一次）" if form.source_guard else "關閉查證守門（hook 仍掛著但不檢查）"))
     sk = state.get("skills") or {"managed": True, "items": {}}
@@ -1063,6 +1069,11 @@ def apply_form(lay: Layout, python: str, state: dict, form: Form, log, repo: Pat
         local["usageGuard"] = bool(form.usage_guard)
         web.save_local(lay, local)
         log(f"用量守門 → {'開' if form.usage_guard else '關'}（local.json usageGuard）")
+    if form.usage_alert != state["hooks"].get("usage_alert_pref", True):
+        local = _local_strict(lay)
+        local["usageAlert"] = bool(form.usage_alert)
+        web.save_local(lay, local)
+        log(f"用量門檻提醒 → {'開' if form.usage_alert else '關'}（local.json usageAlert；hook 每次讀它）")
     if form.source_guard != state["hooks"].get("source_guard_pref", True):
         local = _local_strict(lay)
         local["sourceGuard"] = bool(form.source_guard)
@@ -1148,7 +1159,7 @@ def apply_form(lay: Layout, python: str, state: dict, form: Form, log, repo: Pat
 
 
 # 這些變更種類（Change.kind）會寫 local.json；壞檔時整批不套用（見 apply_form 的預檢）
-LOCAL_WRITE_KINDS = ("guard", "source_guard", "keys", "env", "download_dir", "web", "skill_managed")
+LOCAL_WRITE_KINDS = ("guard", "source_guard", "usage_alert", "keys", "env", "download_dir", "web", "skill_managed")
 
 
 def _local(lay: Layout) -> dict:
@@ -1436,7 +1447,7 @@ def export_profile(state: dict, form: Form, include_keys: bool = False, current_
     d = {"claude-dev-system-profile": 1, "web_enabled": form.web_enabled, "servers": dict(form.servers), "env": dict(form.env),
          "video_enabled": form.video_enabled, "devtools_enabled": form.devtools_enabled, "key_modes": dict(form.key_modes), "thresholds": dict(form.thresholds),
          "download_dir": form.download_dir, "chrome_default_enabled": form.chrome_default_enabled, "usage_guard": form.usage_guard,
-         "source_guard": form.source_guard, "task_check": dict(form.task_check), "project_auto": dict(form.project_auto),
+         "source_guard": form.source_guard, "usage_alert": form.usage_alert, "task_check": dict(form.task_check), "project_auto": dict(form.project_auto),
          "sub_brief": dict(form.sub_brief),
          "mem_gb": float(form.mem_gb),
          "skill_managed": form.skill_managed, "skill_modes": dict(form.skill_modes),
@@ -1461,7 +1472,7 @@ def import_profile(form: Form, data: dict) -> Form:
     if not isinstance(data, dict) or data.get("claude-dev-system-profile") != 1:
         raise ValueError("不是本工具的設定檔（缺 claude-dev-system-profile: 1）")
     f = copy.deepcopy(form)
-    for k in ("web_enabled", "video_enabled", "devtools_enabled", "usage_guard", "source_guard", "skill_managed"):
+    for k in ("web_enabled", "video_enabled", "devtools_enabled", "usage_guard", "source_guard", "usage_alert", "skill_managed"):
         if k in data and not isinstance(data[k], bool):
             raise ValueError(f"設定檔的 {k} 必須是 true／false")
     sm = data.get("skill_modes")
@@ -1475,7 +1486,7 @@ def import_profile(form: Form, data: dict) -> Form:
         raise _bad_profile("chrome_default_enabled", " true／false 或 null", data["chrome_default_enabled"])
     if "mem_gb" in data:
         f.mem_gb = valid_mem_gb(data["mem_gb"])
-    for k in ("web_enabled", "video_enabled", "devtools_enabled", "download_dir", "chrome_default_enabled", "usage_guard", "source_guard", "skill_managed"):
+    for k in ("web_enabled", "video_enabled", "devtools_enabled", "download_dir", "chrome_default_enabled", "usage_guard", "source_guard", "usage_alert", "skill_managed"):
         if k in data:
             setattr(f, k, data[k])
     th = data.get("thresholds")

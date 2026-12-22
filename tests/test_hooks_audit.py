@@ -777,3 +777,41 @@ class N_MainPaths(HookCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------- O：用量門檻提醒單項開關（0.60.0） ----------------
+class O_UsageAlertSwitch(HookCase):
+    """使用者 2026-12-22：「用量守門開關的範圍比預期大，這可以分開吧」。usageAlert／CDS_USAGE_ALERT 只關提醒，其他 hook 功能照常。"""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(os.environ.pop, "CDS_USAGE_ALERT", None)
+        os.environ.pop("CDS_USAGE_ALERT", None)
+        (self.proj / "CLAUDE.md").write_text("x" * 30000, encoding="utf-8")  # 觸發專案健康檢查，證明其他功能還在
+
+    def ups(self):
+        return {"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": str(self.proj)}
+
+    def local(self, **kw):
+        (self.home / "claude-dev-system" / "config" / "local.json").write_text(json.dumps(kw), encoding="utf-8")
+
+    def test_default_on(self):
+        self.usage(five_hour_pct=90.0)
+        self.assertIn("【用量守門（自動）】", self.ctx(self.run_main(self.ups())))
+
+    def test_local_off_keeps_other_features(self):
+        self.local(usageAlert=False)
+        self.usage(five_hour_pct=90.0, seven_day_pct=99.0)
+        c = self.ctx(self.run_main(self.ups()))
+        self.assertNotIn("用量守門", c)
+        self.assertIn("【專案健康檢查（hook）】", c, "只關提醒，健康檢查等其他功能要照常")
+
+    def test_env_overrides_local(self):
+        self.local(usageAlert=True)
+        os.environ["CDS_USAGE_ALERT"] = "0"
+        self.usage(five_hour_pct=90.0)
+        self.assertNotIn("用量守門", self.ctx(self.run_main(self.ups())))
+        self.local(usageAlert=False)
+        os.environ["CDS_USAGE_ALERT"] = "1"
+        self.usage(five_hour_pct=90.0)
+        self.assertIn("【用量守門（自動）】", self.ctx(self.run_main(self.ups())))

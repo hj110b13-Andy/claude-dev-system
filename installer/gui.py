@@ -584,6 +584,9 @@ class App:
         self.guard_var = tk.BooleanVar(value=f.usage_guard)
         ttk.Checkbutton(core, text=f"hook 總開關（用量守門、查證守門、專案自動化、壓縮後重新開工、agent 守門都靠它；關掉＝7 個事件全部不註冊。用量提醒到門檻才出現；目前 settings.json：{'已註冊' if s['hooks']['usage_guard'] else '未註冊'}）",
                         variable=self.guard_var, command=self.update_diff).pack(anchor="w")
+        self.ualert_var = tk.BooleanVar(value=f.usage_alert)
+        ttk.Checkbutton(core, text="用量門檻提醒（5 小時／7 天用量到下方門檻時提醒收尾；只關這項不影響其他 hook 功能）",
+                        variable=self.ualert_var, command=self.update_diff).pack(anchor="w")
         self.sguard_var = tk.BooleanVar(value=f.source_guard)
         ttk.Checkbutton(core, text="查證守門 hook（回覆結束時檢查：問答題的回覆含年份／數字卻沒附來源，就在你下一則訊息時提醒 Claude；不會在原回答下面補一段；程式工作與純概念不檢查）",
                         variable=self.sguard_var, command=self.update_diff).pack(anchor="w")
@@ -842,6 +845,7 @@ class App:
         f.devtools_enabled = self.devtools_var.get()
         f.usage_guard = self.guard_var.get()
         f.source_guard = self.sguard_var.get()
+        f.usage_alert = self.ualert_var.get()
         f.skill_managed = self.skm_var.get()
         label2mode = {v: k for k, v in gm.SKILL_MODE_LABEL.items()}
         f.skill_modes = {n: label2mode.get(v.get(), "on") for n, v in self.sk_vars.items()}
@@ -990,6 +994,7 @@ class App:
         self.devtools_var.set(f.devtools_enabled)
         self.guard_var.set(f.usage_guard)
         self.sguard_var.set(f.source_guard)
+        self.ualert_var.set(f.usage_alert)
         if self.state["chrome"]["default_enabled"] is not None and f.chrome_default_enabled is not None:
             self.chrome_var.set(f.chrome_default_enabled)
         self.update_diff()
@@ -1434,6 +1439,7 @@ class App:
         self.devtools_var.set(f.devtools_enabled)
         self.guard_var.set(f.usage_guard)
         self.sguard_var.set(f.source_guard)
+        self.ualert_var.set(f.usage_alert)
         self.skm_var.set(f.skill_managed)
         for n, v in self.sk_vars.items():
             if n in f.skill_modes:

@@ -621,6 +621,20 @@ def _drop_own_language(lay: Layout, s: dict) -> tuple:
 
 
 @_locked
+def set_usage_alert(lay: Layout, value: str) -> tuple:
+    """`install.py web --usage-alert on|off`（0.60.0）：只開關用量門檻提醒（local.json usageAlert），不動 settings.json 的 hook；
+    hook 每次讀它，立即生效。整支 hook 仍由 --usage-guard 管。使用者 2026-12-22：「用量守門開關的範圍比預期大，這可以分開吧」。"""
+    if value not in ("on", "off"):
+        return 2, ["--usage-alert 只能是 on 或 off"]
+    if not mf.load(lay.manifest):
+        return 2, ["尚未安裝（找不到 manifest），請先 `install`"]
+    local = web.load_local(lay)
+    local["usageAlert"] = value == "on"
+    web.save_local(lay, local)
+    return 0, [f"{OK} 用量門檻提醒 → {'開' if value == 'on' else '關'}（local.json usageAlert；hook 其他功能照常，立即生效）"]
+
+
+@_locked
 def set_language(lay: Layout, value: str) -> tuple:
     """`install.py web --language <語言>`（0.28.0）：寫 settings.json 的 language（官方鍵：回覆語言，原樣傳給模型）。
     `--language off` 只移除本工具寫過、而且沒被改過的值。使用者 2026-11-25：「無論思考、回覆都統一要繁體中文」。"""

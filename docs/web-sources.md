@@ -26,9 +26,10 @@ python installer/install.py web --enable firecrawl                  # 免金鑰
 python installer/install.py web --disable exa                       # 關掉某個預設
 python installer/install.py web --env CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION=1000   # 覆寫 env 值
 python installer/install.py web --off                               # 關閉：移除本工具加的 MCP 與 env，保留 local.json
+python installer/install.py web --usage-alert off                   # 0.60.0：只關用量門檻提醒，其他 hook 功能照常（立即生效；on 開回；環境變數 CDS_USAGE_ALERT=0 也能關）
 python installer/install.py web --usage-guard off                   # 關掉整支 hook（7 個事件都不註冊，立即生效；on 開回）
 ```
-**`--usage-guard off` 關的是整支 `hooks/usage_guard.py`**，不只用量提醒：查證守門、專案自動化、壓縮後重新開工、agent 開工補充與交報告守門、工具後提醒都會一起停（規則文字仍在）。只是不想被用量提醒打斷，改調 `dispatch-config.json` 的 `usageThresholdPct` 就好。
+**`--usage-guard off` 關的是整支 `hooks/usage_guard.py`**，不只用量提醒：查證守門、專案自動化、壓縮後重新開工、agent 開工補充與交報告守門、工具後提醒都會一起停（規則文字仍在）。只是不想被用量提醒打斷，用 `--usage-alert off`（0.60.0，或設定視窗「用量門檻提醒」）只關提醒，或改調 `dispatch-config.json` 的 `usageThresholdPct`。
 
 聯網來源**已啟用**時，每次 `web` 都會先備份 settings.json，改完立即套用並更新安裝紀錄。聯網來源**還沒啟用**時（0.27.0 起）：只帶 `--key`／`--env`／`--key-mode`／`--usage-guard` 就只把偏好存進 `local.json`，不會順便註冊 MCP、不動 `env`（之前存一把 YouTube 金鑰就會註冊 6 個 MCP）；不帶任何參數的 `install.py web`、或帶 `--enable`／`--disable` 才是啟用。金鑰在安裝器所有輸出中都遮成 `***`，也不會寫進 manifest；但**必然以明文**存在 `local.json`、`~/.claude.json` 的 MCP URL（Tavily）或 header（Exa），以及當下執行的 `claude mcp add` 命令列——這兩個檔請勿分享或 commit。`claude` 不在 PATH 或註冊失敗時，`install`／`update --with-web` 會印 ❌ 並以結束碼 1 結束（其他部分仍已套用，修好後重跑即可補齊）。
 
