@@ -976,3 +976,19 @@ class U_CloudAutoUpdate(HookCase):
                 self.assertTrue(self.ug.cloud_autoupdate(t + 3601))
             self.assertEqual(popen.call_count, 2)
             self.assertEqual(popen.call_args[0][0][1:], [str(self.home / "cds-cloud-setup.sh"), "start"])
+
+
+class V_RulesDigest(HookCase):
+    """0.71.3：規則檔只差安裝器版本標記不提醒（使用者 12/23 要省 token）；內容真的改了才提醒。"""
+
+    def ptu(self):
+        return {"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {}, "session_id": "s", "cwd": str(self.proj)}
+
+    def test_version_marker_only_is_silent(self):
+        md = self.home / "CLAUDE.md"
+        md.write_text("<!-- claude-dev-system:begin v0.71.2（說明） -->\n規則 A\n", encoding="utf-8")
+        self.run_main(self.ptu())
+        md.write_text("<!-- claude-dev-system:begin v0.71.3（說明） -->\n規則 A\n", encoding="utf-8")
+        self.assertNotIn("規則已更新", self.ctx(self.run_main(self.ptu())))
+        md.write_text("<!-- claude-dev-system:begin v0.71.3（說明） -->\n規則 B\n", encoding="utf-8")
+        self.assertIn("【規則已更新（hook）】", self.ctx(self.run_main(self.ptu())))

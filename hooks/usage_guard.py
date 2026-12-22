@@ -889,10 +889,20 @@ def _rr_snapshot(cwd):
     for p in rules_files(cwd):
         try:
             k = os.path.normcase(p)
-            snap[k], shown[k] = os.path.getmtime(p), p
+            snap[k], shown[k] = _rules_digest(p), p
         except OSError:
             pass
     return snap, shown
+
+
+def _rules_digest(p):
+    """0.71.3：比內容不比修改時間，而且忽略安裝器的版本標記（使用者 12/23 要省 token；這場對話裡每次 update 只改了
+    「claude-dev-system:begin v0.7x」這行，也觸發規則更新提醒、叫 Claude 重讀整份規則）。"""
+    import hashlib
+    with open(p, "rb") as f:
+        b = f.read()
+    b = re.sub(rb"claude-dev-system:(begin|end) v[0-9.]+", rb"claude-dev-system:\1", b)
+    return hashlib.sha256(b).hexdigest()[:16]
 
 
 def rules_reload_msg(cwd, session_id, reset=False, now=None):
@@ -907,8 +917,9 @@ def rules_reload_msg(cwd, session_id, reset=False, now=None):
         changed = []
         if rec and not reset:
             base = rec.get("files") or {}
-            changed = [p for p, m in snap.items() if p not in base or abs(m - base[p]) > 0.5]  # 有變就算（含換回舊檔）
-        if rec is None or reset or changed:
+            changed = [p for p, m in snap.items() if p not in base or (type(base[p]) is type(m) and base[p] != m)]  # 有變就算（含換回舊檔）；舊版存的是修改時間，型別不同就只換基準
+        stale = bool(rec) and any(type(base.get(p)) is not type(m) for p, m in snap.items() if p in (rec.get("files") or {})) if not reset and rec else False
+        if rec is None or reset or changed or stale:
             files = dict((rec or {}).get("files") or {}) if not reset else {}
             files.update(snap)
             st[session_id] = {"t": now, "files": files}

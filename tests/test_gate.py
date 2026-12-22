@@ -231,6 +231,9 @@ class Reply(Base):
         gate.save("s2", {**gate.load("s2")})
         with mock.patch.object(gate, "_streams_live", return_value=True):
             self.assertIn("gate.py draft", gate.draft_tip({**p, "session_id": "s2"}))
+            self.assertIsNone(gate.draft_tip({**p, "session_id": "s2"}), "0.71.3：同一場只提醒一次（省 token）")
+            st = gate.load("s2"); st["tip_again"] = True; gate.save("s2", st)
+            self.assertIn("gate.py draft", gate.draft_tip({**p, "session_id": "s2"}), "被退回後再提醒一次")
 
     def test_model_failure_lets_reply_through_but_says_so(self):
         self.model(None)

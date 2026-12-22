@@ -765,7 +765,15 @@ def draft_tip(payload: dict) -> str | None:
     「能不能用成不重開原本的繼續也能生效」——不靠程序參數，已經在跑的對話也立刻生效。"""
     if payload.get("agent_id") or not enabled("reply"):
         return None
-    return None if held(payload.get("session_id") or "") else DRAFT_TIP
+    sid = payload.get("session_id") or ""
+    if held(sid):
+        return None
+    st = load(sid)  # 0.71.3：每場只提醒一次，之後只在回答被退回後再提醒（使用者 12/23 要省 token，原本每則訊息都注入）
+    if st.get("tip_shown") and not st.get("tip_again"):
+        return None
+    st["tip_shown"], st["tip_again"] = True, False
+    save(sid, st)
+    return DRAFT_TIP
 
 
 def draft_check(sid: str, path: str) -> int:
@@ -809,6 +817,7 @@ def stop(payload: dict) -> dict | None:
         st = load(sid)
         tip = "" if st.get("told_new") else "最後加一句：" + NOT_HELD_TIP
         st["told_new"] = True
+        st["tip_again"] = True  # 0.71.3：被退回後，下一則使用者訊息再提醒一次先檢查草稿
         save(sid, st)
         return {"decision": "block", "reason": "【回答檢查（hook）】剛才那則回答使用者已經看到了，但有地方沒通過。不要整則重寫、不要重複前面的內容："
                 "先去查證或做完，再只補一小段，開頭寫「更正：」，逐句寫哪句不對、正確內容與依據；查不到的寫「還沒查到」和下一步。"
