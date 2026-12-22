@@ -2,6 +2,17 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.62.0（2026-12-22）
+
+使用者：「寫好讓雲端自動安裝全域系統的開機腳本，但要設開關，隨時能開啟或關閉整個全域優化系統，也可以各項功能單獨控制」「全域優化系統雲端也要能隨時更新，不管是改優化系統還是更新新版優化系統都要」「好，剩下三件和併主線都做完」。
+
+- 雲端開機腳本 `installer/cloud/cds-cloud-setup.sh` 併進 main（Micro 試裝、雲端兩輪實測、雲端新對話實測通過）；說明 `docs/cloud.md`。
+  - `install`：安裝＋verify＋註冊開工 hook；root 時建 `/usr/local/bin/py`（規則裡的 `py -3` 在雲端轉給 `python3`）。
+  - `start`（每場開工）：有新版自動 update、套用 CDS_* 開關、有掛 secrets 就合併金鑰並照抄電腦的 `dispatch-config.json`（用量門檻與電腦相同，電腦目前 90%／97%）。
+- 雲端用量：雲端沒有登入憑證（實查：沒有 .credentials.json、沒有 OAuth token 變數），原本的用量端點讀不到。新工具 `tools/statusline_usage.py` 把 Claude Code 交給狀態列的 `rate_limits`（官方狀態列文件：Pro／Max／Ultra 訂閱才有，第一次回應後出現）寫進 `state/usage.json`，hook 照讀；開機腳本在沒有狀態列設定時自動註冊。
+- 雲端改本系統也能發版：`.github/workflows/auto-tag.yml` 在 main 的 `config/VERSION` 改變時自動打 tag，再用 workflow_dispatch 觸發 `release.yml`（雲端代理擋 tag：git push 與 API 建 ref 都 403，2026-12-22 實測；GITHUB_TOKEN 建的 tag 不會觸發其他 workflow）。電腦照舊推 tag 也可，已存在就略過。
+- 測試 `tests/test_cloud_setup.py`：腳本從 main 下載自己、結尾 exit 0、只有 LF、bash 語法、狀態列轉接寫入後 hook 讀得到、沒有 rate_limits 不動、自動打 tag 流程。
+
 ## 0.61.1（2026-12-22）
 
 使用者：「修盤點誤報」——Stock-web 雲端開場提醒「盤點索引之後改過 4958 個檔」，`project-scan.py --check` 實際只有 21 個（原本顯示 23，另 2 個是盤點檔自己被算成刪除）：hook 只看修改時間比索引新，雲端每次重新 clone，所有檔都算改過。

@@ -1,0 +1,32 @@
+name: auto-tag
+
+# 0.62.0：雲端 Claude 推不了 tag（代理對 git push tag 與 API 建 ref 都回 403，2026-12-22 實測），
+# 改由這裡在 main 的 config/VERSION 改變時自動打 v<版本> tag，再用 workflow_dispatch 觸發 release.yml 建 exe。
+# GITHUB_TOKEN 建的 tag 不會觸發其他 workflow（docs.github.com「When GITHUB_TOKEN triggers workflow runs」，例外是 workflow_dispatch），所以要手動觸發。
+# 電腦照舊自己推 tag 也沒關係：tag 已存在就略過，不會重複發布。
+on:
+  push:
+    branches: [main]
+    paths: [config/VERSION]
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: 依 config/VERSION 打 tag 並觸發建 exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="v$(tr -d '[:space:]' < config/VERSION)"
+          if git ls-remote --exit-code --tags origin "refs/tags/$v" >/dev/null; then
+            echo "$v 已存在（電腦已推過），略過"; exit 0
+          fi
+          git tag "$v" "$GITHUB_SHA"
+          git push origin "refs/tags/$v"
+          gh workflow run release.yml --ref "$v" -R "$GITHUB_REPOSITORY"
+          echo "已打 $v 並觸發 release.yml"

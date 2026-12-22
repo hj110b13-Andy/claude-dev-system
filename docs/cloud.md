@@ -1,0 +1,50 @@
+# 在 Claude 雲端環境使用本系統（0.62.0）
+
+使用者 2026-12-22：「寫好讓雲端自動安裝全域系統的開機腳本，但要設開關，隨時能開啟或關閉整個全域優化系統，也可以各項功能單獨控制」「全域優化系統雲端也要能隨時更新，不管是改優化系統還是更新新版優化系統都要」。
+
+`~/.claude` 不會帶到雲端（官方 https://code.claude.com/docs/en/cloud-environments〈What carries over from your setup〉），所以雲端要靠環境的 Setup script 自己裝。
+
+## 設定（一次）
+
+claude.ai/code → 訊息框下方第一個選單 →「環境」→ 環境列右邊齒輪 →「設定指令碼」貼上：
+
+```bash
+#!/bin/bash
+mkdir -p ~/.claude
+curl -fsSL https://raw.githubusercontent.com/hj110b13-Andy/claude-dev-system/main/installer/cloud/cds-cloud-setup.sh -o ~/.claude/cds-cloud-setup.sh && bash ~/.claude/cds-cloud-setup.sh install || true
+exit 0
+```
+
+同一個視窗的「存放庫」加 `hj110b13-Andy/secrets`：開工時合併金鑰（`claude-dev-system/local.json` 的 keys／keyMode）並照抄電腦的 `dispatch-config.json`（用量門檻、派工表）。存檔要「最近登入過」，跳「無法更新環境」就先按「重新登入」。
+
+## 腳本做什麼（`installer/cloud/cds-cloud-setup.sh`）
+
+- `install`（開機腳本）：git clone 本 repo → `install.py install --with-web --with-video --with-devtools` → `verify` → 在 `~/.claude/settings.json` 加 SessionStart（startup）hook 跑 `start`。root 時另建 `/usr/local/bin/py`（`py -3 …` 轉給 `python3`，規則裡的指令照用）、沒有 ffmpeg 就 apt 裝。每一步失敗都不讓腳本非 0（官方：非 0 會讓對話開不起來）。
+- `start`（每場開工）：已安裝就比對 GitHub 上 `config/VERSION`，有新版自動 update；套用開關；有掛 secrets 就合併金鑰與 dispatch-config。
+- 實測（2026-12-22）：雲端安裝約 12～19 秒、verify 全部通過；v0.58.0 → 新版自動更新約 12 秒；總開關關掉再開約 13 秒裝回。
+
+## 開關（環境設定的「環境變數」，改完開新對話生效）
+
+沒設＝開；設 `0` 關。
+
+| 變數 | 關掉什麼 | 怎麼生效 |
+|---|---|---|
+| `CDS_ENABLED` | 整套（規則區塊、skill、hook 全移除） | 開工腳本 uninstall／裝回 |
+| `CDS_GATE` | 兩道關卡（動手前確認、回答檢查） | 開工腳本 `gate.py off` |
+| `CDS_HOOKS` | 整支 hook（下面這些全停） | 開工腳本 `web --usage-guard off` |
+| `CDS_USAGE_ALERT` | 只關用量門檻提醒 | hook 直接讀 |
+| `CDS_TASKCHECK` | 背景任務巡檢 | hook 直接讀 |
+| `CDS_SUBAGENT_BRIEF` | agent 開工補充（交報告守門照常） | hook 直接讀 |
+| `CDS_PROCCHECK` | 殘留程序提醒 | hook 直接讀 |
+| `CDS_PROJECT_AUTO` | 專案自動化的自動立規矩／自動盤點 | hook 直接讀 |
+| `CDS_WEB`／`CDS_VIDEO`／`CDS_DEVTOOLS` | 聯網搜尋／影片／開發工具 | 開工腳本 `web`／`video`／`devtools --off` |
+
+## 更新
+
+- 裝新版：不用做事，每場開工自動比對版本。
+- 在雲端改本系統：推到 main 就好。雲端推不了 tag（代理對 git push tag 與 API 建 ref 都回 403，2026-12-22 實測），由 `.github/workflows/auto-tag.yml` 看到 `config/VERSION` 改變自動打 `v<版本>` 並觸發 `release.yml` 建 exe。電腦照舊推 tag 也可以，已存在就略過。
+
+## 雲端的限制（照實記）
+
+- 用量：見 CHANGELOG 0.62.0 的「雲端用量」一條。
+- 電腦改了用量門檻或派工表，要把 `~/.claude/claude-dev-system/config/dispatch-config.json` 再複製到 secrets repo 的 `claude-dev-system/`，雲端才會跟上。
