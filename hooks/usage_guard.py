@@ -15,7 +15,7 @@
   （【動手前確認（hook）】）；MessageDisplay 扣住整則回答、檢查過才顯示，Stop 退回重寫（【回答檢查（hook）】）。
 會注入的標籤：【用量守門（自動）】【專案自動化（hook）】【全域系統對照（hook）】【專案健康檢查（hook）】【殘留程序（hook）】【延後工作（hook）】
 【磁碟清理（hook）】【看板逾時提醒（自動）】【改到安裝副本（hook）】【背景任務巡檢（hook）】【波及範圍（hook）】【共用工作目錄（hook）】
-【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】【送出前檢查（hook）】【搜尋工具（hook）】【上一則回覆檢查（hook）】【動手前確認（hook）】【回答檢查（hook）】【回答先檢查（hook）】【用量中繼權杖（hook）】【語言設定已變更（hook）】。
+【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】【送出前檢查（hook）】【搜尋工具（hook）】【上一則回覆檢查（hook）】【動手前確認（hook）】【回答檢查（hook）】【回答先檢查（hook）】【用量中繼權杖（hook）】【語言設定已變更（hook）】【記進交接（hook）】。
 狀態檔都在 <CLAUDE_HOME>/state，JSON 狀態一律經 _atomic_write_json／_save_json_state 寫（鎖＋合併＋原子替換，健檢 HK-01／HK-02）。
 
 用量守門：
@@ -921,6 +921,32 @@ def rules_reload_msg(cwd, session_id, reset=False, now=None):
                 "請先用 Read 讀這些檔的最新內容，之後以新版為準（舊版內容仍在 context 裡，兩者衝突時照新版）。")
     except Exception:
         return None
+
+
+DONE_SAID = re.compile(r"(?:我|已經?|都)[^。！？\n]{0,12}(?:加|改|設|裝|刪|開|關|貼|按|存|換|登入|授權|上傳|移|填)(?:好|完|上|掉|進去)?了"
+                       r"|我(?:決定|選|同意)|(?:同意|就這樣|照這個|用方法)")
+HANDOFF_NAMES = ("PROGRESS.md", "HANDOFF.md", "TODO.md", os.path.join("docs", "progress.md"))
+
+
+def handoff_note_msg(prompt, cwd):
+    """0.71.0：使用者說做完了或決定了 → 提醒當下記進交接紀錄（使用者 12/23：「交接紀錄都不完全有遺漏這點，也要改到全域優化系統」；
+    起因：使用者說網域都加上了，交接卻還寫「Andy 加網域就能雲端做」）。只在找得到交接紀錄檔的資料夾提醒。"""
+    try:
+        if not prompt or not DONE_SAID.search(prompt):
+            return None
+        d = os.path.abspath(cwd or ".")
+        for _ in range(4):
+            hit = next((n for n in HANDOFF_NAMES if os.path.isfile(os.path.join(d, n))), None)
+            if hit:
+                return ("【記進交接（hook）】使用者這則說做完了某件事或做了決定：這一輪就把它寫進 " + os.path.join(d, hit) +
+                        "（寫明日期與原話）；交接裡原本寫「待使用者做／待決定」的同一件事要一起改掉。專案規定交接一次推的，累積到收尾一次推。")
+            nd = os.path.dirname(d)
+            if nd == d:
+                break
+            d = nd
+    except Exception:
+        return None
+    return None
 
 
 LANG_STATE = os.path.join(STATE_DIR, "lang-baseline.json")
@@ -2637,7 +2663,8 @@ def main():
                 _emit({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": msg}}, event)
         return
     if event == "UserPromptSubmit" and not payload.get("agent_id") and not sg_is_auto(payload.get("prompt"), payload.get("session_crons")):
-        _gate("heard", dict(payload, prompt=sg_clean_prompt(payload.get("prompt"))))  # 0.59.0：使用者每一句話都記下來，動手前要逐句對到做法
+        if not os.environ.get("CDS_HOOK_TEST"):  # 0.71.0：手動餵事件測 hook 時不把測試文字記成使用者的話（12/23 曾把「測試」記進待確認句）
+            _gate("heard", dict(payload, prompt=sg_clean_prompt(payload.get("prompt"))))  # 0.59.0：使用者每一句話都記下來，動手前要逐句對到做法
     hook_cwd = None
     if not printing:
         try:
@@ -2693,6 +2720,10 @@ def main():
         msgs.append("【用量守門（自動）】" + "、".join(hit) + "。主 agent：依全域規則「用量收尾」執行收尾"
                     "（不再派新 agent、列出已完成與未完成、通知執行中的 agent 收尾、更新專案的交接紀錄、推送）。"
                     "子 agent：把可運作的部分 commit、未完成改動存 patch，回報 main 後結束。")
+    if event == "UserPromptSubmit":
+        hn = handoff_note_msg(sg_clean_prompt(payload.get("prompt")), hook_cwd)
+        if hn:
+            msgs.append(hn)
     if event == "UserPromptSubmit" and s.get("relay_renew_by"):  # 0.68.0：讀用量的主機權杖一年到期，前 30 天每天提醒一次
         try:
             left = (time.mktime(time.strptime(s["relay_renew_by"], "%Y-%m-%d")) - now) / 86400

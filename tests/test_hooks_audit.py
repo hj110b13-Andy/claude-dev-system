@@ -939,3 +939,23 @@ class S_LiveReload(HookCase):
         md.write_text("新規則 " + str(time.time()), encoding="utf-8")
         os.utime(md, (time.time() + 5, time.time() + 5))
         self.assertIn("【規則已更新（hook）】", self.ctx(self.run_main(self.ptu())), "工具呼叫後就要提醒，不等下一則訊息")
+
+
+class T_HandoffNote(HookCase):
+    """0.71.0：使用者 12/23「交接紀錄都不完全有遺漏這點，也要改到全域優化系統」。"""
+
+    def ups(self, prompt):
+        return {"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": str(self.proj), "prompt": prompt}
+
+    def test_said_done_reminds_when_handoff_exists(self):
+        (self.proj / "PROGRESS.md").write_text("x", encoding="utf-8")
+        self.assertIn("【記進交接（hook）】", self.ctx(self.run_main(self.ups("這些我都加上了，交接紀錄沒寫嗎?"))))
+        self.assertNotIn("記進交接", self.ctx(self.run_main(self.ups("改MCP會有甚麼優缺點嗎?"))))
+
+    def test_no_handoff_file_no_reminder(self):
+        self.assertNotIn("記進交接", self.ctx(self.run_main(self.ups("我已經改好了"))))
+
+    def test_hook_test_marker_skips_heard(self):
+        with mock.patch.dict(os.environ, {"CDS_HOOK_TEST": "1"}), mock.patch.object(self.ug, "_gate", return_value=None) as g:
+            self.run_main(self.ups("測試"))
+        self.assertNotIn("heard", [c.args[0] for c in g.call_args_list])
