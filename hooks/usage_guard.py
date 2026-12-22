@@ -481,9 +481,10 @@ def _pa_save(st):
     return _save_json_state(PA_STATE, st, prune=_pa_prune)
 
 
-def _git_ignored(cwd):
-    """.gitignore 排除的 (檔案, 資料夾) 相對路徑集合。唯一來源：同一份安裝裡 tools/project-scan.py 的 git_ignored
-    （0.15.0：盤點 --check 已不算被排除的檔，這裡原本照算，Stock-web 436 個評測輸出會讓「盤點過期」提早觸發）。讀不到就回空集合＝照舊。"""
+def _count_stale(cwd, budget=2.0):
+    """盤點索引之後新增／刪除／改過的檔案數，回 (數量, 是否被截斷)。唯一來源：同一份安裝裡 tools/project-scan.py 的 diff_index
+    （和 --check 同一套：比內容雜湊、不算 .gitignore 排除的）。0.61.1 以前這裡自己比修改時間，重新 clone 的檔全部算改過：
+    Stock-web 雲端報 4,958 個、實際 21 個。索引內容不合法＝當成空索引；程式讀不到就回 0，不誤報。"""
     try:
         import importlib.util
         from pathlib import Path
@@ -491,32 +492,12 @@ def _git_ignored(cwd):
         spec = importlib.util.spec_from_file_location("cds_project_scan", p)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        return mod.git_ignored(Path(cwd))
+        root = Path(cwd)
+        old, _err = mod._load_index(root / mod.DEFAULT_JSON)
+        added, removed, changed, trunc = mod.diff_index(root, old or {"files": {}}, {mod.DEFAULT_JSON, mod.DEFAULT_OUT}, budget)
+        return len(added) + len(removed) + len(changed), trunc
     except Exception:
-        return set(), set()
-
-
-def _count_newer(cwd, since, limit=20000, budget=0.8):
-    """比 since（時間戳）新的檔案數，排除 PA_EXCLUDE、點開頭的資料夾與 .gitignore 排除的檔。回 (數量, 是否被截斷)。"""
-    n = seen = 0
-    t0 = time.time()
-    ign_files, ign_dirs = _git_ignored(cwd)
-    for dp, dns, fns in os.walk(cwd):
-        rel = os.path.relpath(dp, cwd).replace(os.sep, "/")
-        prefix = "" if rel == "." else rel + "/"
-        dns[:] = [d for d in dns if d not in PA_EXCLUDE and not d.startswith(".") and prefix + d not in ign_dirs]
-        for fn in fns:
-            if prefix + fn in ign_files:
-                continue
-            seen += 1
-            try:
-                if os.path.getmtime(os.path.join(dp, fn)) > since:
-                    n += 1
-            except OSError:
-                pass
-            if seen >= limit or time.time() - t0 > budget:
-                return n, True
-    return n, False
+        return 0, False
 
 
 def _lines(path):
@@ -605,7 +586,7 @@ def project_health(cwd):
     out = []
     idx = os.path.join(cwd, ".claude", "project-scan.json")
     if os.path.exists(idx) and cfg["staleFiles"]:
-        n, trunc = _count_newer(cwd, os.path.getmtime(idx))
+        n, trunc = _count_stale(cwd)
         if n > cfg["staleFiles"]:
             out.append(f"盤點索引之後改過 {n}{'+' if trunc else ''} 個檔（門檻 {cfg['staleFiles']}）→ 先跑 `py -3 ~/.claude/claude-dev-system/tools/project-scan.py . --check` 看改了什麼，"
                        "再照 skill `cds-project-audit` 重跑盤點更新 docs/PROJECT-INVENTORY.md 與問題清單（不用再問要不要重整）")

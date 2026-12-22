@@ -523,6 +523,10 @@ def _atomic_write(path: Path, text: str) -> None:
                 pass
 
 
+DEFAULT_OUT = "docs/PROJECT-INVENTORY.md"
+DEFAULT_JSON = ".claude/project-scan.json"
+
+
 def _load_index(json_path: Path):
     """讀索引；回 (dict, None)，讀不到或內容不是盤點索引回 (None, 訊息)。內容檢查：要有 files 且每筆是物件。"""
     try:
@@ -534,18 +538,36 @@ def _load_index(json_path: Path):
     return old, None
 
 
+def diff_index(root: Path, old: dict, ignore: set | None = None, budget_sec: float | None = None):
+    """索引與現況的差異：回 (新增, 刪除, 改過, 是否被截斷)。「盤點之後改過哪些檔」的唯一來源：--check 與 usage_guard 的健康檢查都用這個。
+    0.61.1：hook 原本只看修改時間比索引新，重新 clone 的每個檔都算改過（Stock-web 雲端報 4,958 個，實際 21 個）。
+    budget_sec：超過就停、只回已確認的部分（hook 不能拖住對話；沒走完清單就不算刪除，免得把沒看到的當成刪掉）。"""
+    ignore = ignore or set()
+    t0 = time.time()
+    # 舊版索引可能還存著資源檔、別的產生器可能把盤點檔自己也列進去，都忽略
+    was = {r: f for r, f in old["files"].items() if f.get("kind") != "asset" and r not in ignore}
+    seen, added, changed = set(), [], []
+    for p in walk(root):
+        if budget_sec is not None and time.time() - t0 > budget_sec:
+            return sorted(added), [], sorted(changed), True
+        rel = p.relative_to(root).as_posix()
+        if rel in ignore or classify(rel) == "asset":
+            continue
+        seen.add(rel)
+        if rel not in was:
+            added.append(rel)
+        elif _changed(p, was[rel]):
+            changed.append(rel)
+    return sorted(added), sorted(set(was) - seen), sorted(changed), False
+
+
 def check(root: Path, json_path: Path, ignore: set | None = None) -> int:
     """比對索引：有新增／刪除／改過的檔回 1，沒變動 0，索引不存在或內容不合法回 2（不與「有變動」同碼）。"""
     old, err = _load_index(json_path)
     if old is None:
         print(err)
         return 2
-    now = {p.relative_to(root).as_posix(): p for p in walk(root)
-           if not (ignore and p.relative_to(root).as_posix() in ignore) and classify(p.relative_to(root).as_posix()) != "asset"}
-    old["files"] = {r: f for r, f in old["files"].items() if f.get("kind") != "asset"}  # 舊版索引可能還存著資源檔，忽略
-    added = sorted(set(now) - set(old["files"]))
-    removed = sorted(set(old["files"]) - set(now))
-    changed = sorted(r for r in set(now) & set(old["files"]) if _changed(now[r], old["files"][r]))
+    added, removed, changed, _ = diff_index(root, old, ignore)
     print(f"索引 {old.get('generatedAt', '?')}：新增 {len(added)}、刪除 {len(removed)}、改過 {len(changed)}")
     for label, items in (("新增", added), ("刪除", removed), ("改過", changed)):
         for r in items[:50]:
@@ -614,8 +636,8 @@ def main(argv=None) -> int:
         pass
     ap = argparse.ArgumentParser(description="專案盤點掃描")
     ap.add_argument("root", nargs="?", default=".")
-    ap.add_argument("--out", default="docs/PROJECT-INVENTORY.md")
-    ap.add_argument("--json", default=".claude/project-scan.json")
+    ap.add_argument("--out", default=DEFAULT_OUT)
+    ap.add_argument("--json", default=DEFAULT_JSON)
     ap.add_argument("--max-lines", type=int, default=800)
     ap.add_argument("--min-files", type=int, default=10, help="--summary 判定「算專案」的原始碼檔數門檻")
     ap.add_argument("--check", action="store_true", help="比對索引：有新增／刪除／改過的檔回 1，索引不存在或內容不合法回 2")

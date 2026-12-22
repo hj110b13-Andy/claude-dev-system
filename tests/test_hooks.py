@@ -230,7 +230,7 @@ class Health(unittest.TestCase):
         finally:
             ug.SYS_VERSION = saved
 
-    def test_count_newer_skips_gitignored(self):
+    def test_count_stale_skips_gitignored(self):
         import subprocess
         subprocess.run(["git", "init", "-q", str(self.proj)], check=True)
         (self.proj / ".gitignore").write_text("docs/eval/" + chr(10) + "*.log" + chr(10), encoding="utf-8")
@@ -239,8 +239,35 @@ class Health(unittest.TestCase):
             (self.proj / "docs" / "eval" / f"r{i}.json").write_text("{}", encoding="utf-8")
             (self.proj / f"run{i}.log").write_text("x", encoding="utf-8")
         (self.proj / "src.py").write_text("x=1", encoding="utf-8")
-        n, _ = ug._count_newer(str(self.proj), 0)
+        n, _ = ug._count_stale(str(self.proj))
         self.assertEqual(n, 2, "只算 .gitignore 和 src.py，被排除的 60 個檔不算（與 project-scan --check 同一套）")
+
+    def _scan(self):
+        import subprocess
+        import sys
+        tool = Path(ug.__file__).resolve().parent.parent / "tools" / "project-scan.py"
+        return subprocess.run([sys.executable, str(tool), str(self.proj)], capture_output=True, check=True)
+
+    def test_count_stale_fresh_clone_is_not_changed(self):
+        """重新 clone：內容沒變、修改時間全變新（0.61.1，Stock-web 雲端報 4,958 個、實際 21 個）。"""
+        import os
+        import time
+        for i in range(30):
+            (self.proj / f"m{i}.py").write_text(f"x={i}", encoding="utf-8")
+        self._scan()
+        later = time.time() + 3600
+        for i in range(30):
+            os.utime(self.proj / f"m{i}.py", (later, later))
+        self.assertEqual(ug._count_stale(str(self.proj)), (0, False))
+        self.assertFalse(any("盤點索引" in p for p in ug.project_health(str(self.proj))))
+        (self.proj / "m0.py").write_text("x=99", encoding="utf-8")
+        (self.proj / "m1.py").unlink()
+        (self.proj / "new.py").write_text("y=1", encoding="utf-8")
+        self.assertEqual(ug._count_stale(str(self.proj)), (3, False), "改 1、刪 1、新增 1 都要算")
+        for i in range(2, 25):
+            (self.proj / f"m{i}.py").write_text("changed", encoding="utf-8")
+        self.assertTrue(any("改過 26 個檔" in p for p in ug.project_health(str(self.proj))), "真的超過門檻照樣提醒")
+        self.assertEqual(ug._count_stale(str(self.proj), budget=-1), (0, True), "超時只回已確認的，不把沒看到的當成刪除")
 
     def test_compact_reinjects_and_suggests_new_session(self):
         msgs = [ug.compact_msg(str(self.proj), "sess-1") for _ in range(3)]
