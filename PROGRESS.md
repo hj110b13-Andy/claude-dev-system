@@ -415,3 +415,9 @@
 - 實測中改的設計：Haiku 誤擋多（正常進度說明 12 則退 9 則）→ 只用 Sonnet；關掉檢查呼叫的快取（$0.064→$0.035）；工具紀錄 14000 字；全稱句（只剩／都一樣／沒辦法…）由程式點名；hook 提醒列入證據；檢查失效時標「沒有經過檢查」不默默放行。
 - 已安裝到這台並 verify 通過；VS Code 設定只加 `claudeCode.claudeProcessWrapper` 一行（新開的對話生效）；tag v0.59.0、Release 附件已確認。
 - 已知限制：檢查模型判斷不是每次都一樣（同一則有問題的回答，加點名前 3 次抓到 1～2 次）；退回後的重寫會另外花主對話的額度。
+
+## 2026-12-22 雲端安裝全域系統（討論中，未動手）
+- 使用者：「寫好讓雲端自動安裝全域系統的開機腳本，但要設開關，隨時能開啟或關閉整個全域優化系統，也可以各項功能單獨控制…先與我討論，不要動作。」「全域優化系統雲端也要能隨時更新，不管是改優化系統還是更新新版優化系統都要。」
+- 已提方案 A～D：A 開機腳本只管第一次安裝（快取約 2 天過期）；B 總開關＋各功能開關接現有開關；C 每場開工比對版本自動 update；D 雲端改系統只推 main，tag 由 GitHub Actions 依 VERSION 自動打再 workflow_dispatch 建 exe（GITHUB_TOKEN 建的 tag 不觸發其他 workflow）。
+- 雲端推 tag 實測（使用者「tag沒試過你怎麼知道不行，不要擅自下定論。」；雲端 session「Stock-web 環境檢查」在 Stock-web 實跑）：git push 輕量 tag、git push 附註 tag 都 HTTP 403；`gh api POST git/refs` 回 403「Write access to this GitHub API path is not permitted through this proxy」。GitHub 上沒有留下 cloudtest tag（本機 ls-remote 確認）。→ D 照 Actions 自動打 tag 做。
+- 待使用者確認 A～D 後實作；安裝器還沒在 Linux 實跑。
