@@ -46,5 +46,6 @@ exit 0
 
 ## 雲端的限制（照實記）
 
-- 用量：見 CHANGELOG 0.62.0 的「雲端用量」一條。
+- 用量：雲端看不到用量提醒（2026-12-22 實測：沒有登入憑證檔、沒有 OAuth token 變數、網頁版不執行狀態列）。剩下的做法是把電腦的帳號登入 token 放進雲端，等於交出整個帳號，不做。電腦照常提醒。
+- 開新對話選了專案時，環境「存放庫」裡的 secrets 不會一起掛上：開工腳本會用【雲端金鑰（hook）】請 Claude 自己 add_repo 再重跑 start。
 - 電腦改了用量門檻或派工表，要把 `~/.claude/claude-dev-system/config/dispatch-config.json` 再複製到 secrets repo 的 `claude-dev-system/`，雲端才會跟上。

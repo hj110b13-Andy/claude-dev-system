@@ -40,7 +40,7 @@ class CloudSetupScript(unittest.TestCase):
 
     def test_features(self):
         for needle in ("/usr/local/bin/py", "dispatch-config.json", "register_start", "PIP_BREAK_SYSTEM_PACKAGES=1",
-                       "statusline_usage.py", "CDS_ENABLED", "CDS_GATE", "CDS_HOOKS", "CDS_WEB", "CDS_VIDEO", "CDS_DEVTOOLS"):
+                       "statusline_usage.py", "【雲端金鑰（hook）】", "CDS_ENABLED", "CDS_GATE", "CDS_HOOKS", "CDS_WEB", "CDS_VIDEO", "CDS_DEVTOOLS"):
             self.assertIn(needle, self.s)
 
     def test_bash_syntax(self):

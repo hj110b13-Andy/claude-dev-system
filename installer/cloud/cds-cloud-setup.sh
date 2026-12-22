@@ -98,7 +98,11 @@ for k in ("keys", "keyMode"):
 json.dump(d, open(dst, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 EOF
     then say "金鑰已從 secrets 合併"; else say "secrets 的 local.json 讀不懂，略過"; fi
-  else say "讀不到 secrets（這場對話沒掛 secrets repo），金鑰略過"; fi
+  else
+    say "讀不到 secrets（這場對話沒掛 secrets repo），金鑰略過"
+    # 2026-12-22 雲端實測：開新對話時選了專案，環境設定的「存放庫」（secrets）不會一起掛上 → 交給 Claude 自己掛（SessionStart 輸出會進對話）
+    echo "【雲端金鑰（hook）】這場對話沒掛 hj110b13-Andy/secrets：先用 add_repo 掛上它，再跑 bash $CH/cds-cloud-setup.sh start（金鑰與用量門檻才會和電腦相同）；不印任何金鑰值。"
+  fi
   # 電腦的 dispatch-config.json（用量門檻、派工表、各功能設定）：放在 secrets 的同一個資料夾，雲端照抄，和電腦相同
   if gh api -H "Accept: application/vnd.github.raw" "repos/hj110b13-Andy/secrets/contents/claude-dev-system/dispatch-config.json" >"$t" 2>/dev/null \
      && "$PY" -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$t" 2>/dev/null; then
