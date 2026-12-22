@@ -427,3 +427,4 @@
   - 開工自動更新：裝真正的 v0.58.0 → start 23 秒升到 0.59.1（直接改 VERSION 檔模擬無效，安裝器保留使用者改過的檔）。
   - 清理：rm -rf /tmp/cdstest 與試裝期間產生的 /tmp/.ses（01:17:51 建，落在 verify 期間）；家目錄只有 retry.log 有變；a1-retry active、01:25 第 21,153 次仍容量不足。
   - 還沒測：雲端（root、git、私人 secrets 的 local.json 金鑰、ffmpeg）；Claude Code 是在 SessionStart hook 之前還是之後讀 CLAUDE.md／skills（決定開關要不要開新對話才生效）；改 dispatch-config.json 旗標會讓 update 不覆蓋該檔（之後改成環境變數覆寫）。
+- 2026-12-22 v0.60.0（使用者「用量守門開關的範圍比預期大，這可以分開吧，你沒實際嘗試改正怎麼知道」）：用量門檻提醒拆成單項開關——`web --usage-alert on|off`（local.json usageAlert）、環境變數 `CDS_USAGE_ALERT=0`（優先）、設定視窗勾選；只停【用量守門（自動）】，其他 hook 功能照常。全套 782 通過；本機實測關／開後 hook 都是 8 個、verify 全過；Release exe＋sha256 已確認。開機腳本草稿（分支 cloud-setup-draft）已改用 CDS_USAGE_ALERT。
