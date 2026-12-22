@@ -179,9 +179,11 @@ TEST_ENV = "CDS_KEY_TEST"
 TEST_SHARE = 0.20
 # 服務 → [(模型前綴或 "*", 次數, 週期 day／month／hour)]。數字的來源寫在旁邊；不知道的不列（不在表上＝每個週期只給測 1 次）。
 QUOTAS: dict[str, list[tuple[str, int, str]]] = {
-    # Gemini 免費層每日請求數：使用者帳號 AI Studio Rate limit 頁（2026-12-04 記於 skills/cds-doc-translate；2026-11-01 記於 rules/web-sources.md）
+    # Gemini 免費層每日請求數：使用者帳號 AI Studio Rate limit 頁（2026-12-04 記於 skills/cds-doc-translate；2026-11-01 記於 rules/web-sources.md；
+    # 2026-12-22 再讀一次：前 6 個相同，補 gemini_pool 標免費但沒列的 2.5-flash-lite 20、gemma-4（26B／31B）14.4K）
     "gemini": [("gemini-4-hydrogen", 20, "day"), ("gemini-3.8-flash", 20, "day"), ("gemini-3.6-flash", 20, "day"),
-               ("gemini-3-flash", 20, "day"), ("gemini-3.5-flash-lite", 500, "day"), ("gemini-3.1-flash-lite", 500, "day")],
+               ("gemini-3-flash", 20, "day"), ("gemini-3.5-flash-lite", 500, "day"), ("gemini-3.1-flash-lite", 500, "day"),
+               ("gemini-2.5-flash-lite", 20, "day"), ("gemma-4", 14400, "day")],
     # 以下為 config/web-sources.json localKeys 與 rules/web-sources.md 記載的免費額度
     "tavily": [("*", 1000, "month")], "firecrawl": [("*", 1000, "month")], "context7": [("*", 1000, "month")],
     "exa": [("*", 2500, "month")],          # 每月 $10 ≈ 2,500 次 Lite 搜尋
