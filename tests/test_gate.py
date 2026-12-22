@@ -32,6 +32,7 @@ class Base(unittest.TestCase):
         e.start()
         self.addCleanup(e.stop)
         os.environ.pop("CDS_GATE_OFF", None)
+        os.environ.pop("CLAUDE_PID", None)  # 0.63.0：不讀跑測試那場對話自己的程序參數（舊對話會被判成扣不住）
         self.model(OK)
 
     real = staticmethod(gate.ask_model)
@@ -187,6 +188,32 @@ class Reply(Base):
                 mock.patch.object(gate, "claude_exe", return_value=str(exe)):
             v = gate.ask_model(gate.MODEL, "sys", "內容12345")
         self.assertEqual(v, {"ok": False, "problems": [{"type": "A", "quote": "q", "why": "7"}]})
+
+    def test_not_held_asks_for_correction_not_rewrite(self):
+        """0.63.0：畫面沒先扣住（舊對話邊產生邊顯示）→ 只補「更正：」，不整則重寫；開新對話的提示只給一次。"""
+        self.model(BAD)
+        with mock.patch.object(gate, "_streams_live", return_value=True):
+            self.show()
+            r = self.stop()["reason"]
+            self.assertIn("更正：", r)
+            self.assertIn("不要整則重寫", r)
+            self.assertIn("開新對話", r)
+            self.show(self.TEXT + "2", "m2")
+            self.assertNotIn("開新對話", self.stop(self.TEXT + "2")["reason"])
+
+    def test_held_keeps_full_rewrite(self):
+        self.model(BAD)
+        with mock.patch.object(gate, "_streams_live", return_value=False):
+            self.show()
+            r = self.stop()["reason"]
+        self.assertIn("重寫一則完整的回答", r)
+        self.assertNotIn("更正：", r)
+
+    def test_unknown_counts_as_held(self):
+        self.model(BAD)
+        with mock.patch.object(gate, "_streams_live", return_value=None):
+            self.show()
+            self.assertIn("重寫一則完整的回答", self.stop()["reason"])
 
     def test_gives_up_after_limit_but_says_so(self):
         self.model(BAD)

@@ -546,6 +546,44 @@ def display(payload: dict) -> dict | None:
     return {"displayContent": ""}
 
 
+def _streams_live() -> bool | None:
+    """0.63.0：Claude 程式帶 --include-partial-messages＝畫面邊產生邊顯示，MessageDisplay 扣不住，沒通過的回答使用者已經看到。
+    2026-12-22 實查：12/22 05:05 裝 VS Code 包裝（cds-claude.exe）之前開的對話，claude.exe 由 Code.exe 直接啟動、帶這個參數，
+    使用者看到每一版重寫，以為一直重複說話。None＝查不到（當作有扣住，照舊）。"""
+    pid = os.environ.get("CLAUDE_PID") or ""
+    if not pid.isdigit():
+        return None
+    cl = None
+    try:
+        proc = Path(f"/proc/{pid}/cmdline")
+        if proc.exists():
+            cl = proc.read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+        elif os.name == "nt":
+            sh = shutil.which("pwsh") or shutil.which("powershell")
+            if sh:
+                cl = subprocess.run([sh, "-NoProfile", "-NonInteractive", "-Command",
+                                     f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine"],
+                                    capture_output=True, text=True, timeout=15, encoding="utf-8", errors="replace").stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not cl or not cl.strip():
+        return None
+    return "--include-partial-messages" in cl
+
+
+def held(sid: str) -> bool:
+    """這場對話的畫面有沒有先扣住（每場只查一次，記在狀態檔）。"""
+    st = load(sid)
+    if "held" not in st:
+        live = _streams_live()
+        st["held"] = True if live is None else not live
+        save(sid, st)
+    return bool(st["held"])
+
+
+NOT_HELD_TIP = "（這場對話是 VS Code 直接啟動、邊產生邊顯示，畫面扣不住；開新對話就會先檢查再顯示。）"
+
+
 def _why(problems: list[dict]) -> str:
     return "\n".join(f"- （{p.get('type')}）「{str(p.get('quote'))[:120]}」：{p.get('why')}" for p in problems[:6])
 
@@ -564,6 +602,14 @@ def stop(payload: dict) -> dict | None:
     st["rejects"] += 1
     st["hidden"] = None
     save(sid, st)
+    if not held(sid):  # 0.63.0：使用者已經看到了，整則重寫只會讓他看到同樣的話好幾遍（使用者 12/22「你現在還是一直重複說話」）
+        st = load(sid)
+        tip = "" if st.get("told_new") else "最後加一句：" + NOT_HELD_TIP
+        st["told_new"] = True
+        save(sid, st)
+        return {"decision": "block", "reason": "【回答檢查（hook）】剛才那則回答使用者已經看到了，但有地方沒通過。不要整則重寫、不要重複前面的內容："
+                "先去查證或做完，再只補一小段，開頭寫「更正：」，逐句寫哪句不對、正確內容與依據；查不到的寫「還沒查到」和下一步。"
+                + tip + "\n" + _why(v["problems"])}
     return {"decision": "block", "reason": "【回答檢查（hook）】剛才那則回答沒通過，使用者看不到。先去查證、去做完，再重寫一則完整的回答（不要提到這次檢查，也不要只補一段）：\n"
             + _why(v["problems"]) + "\n沒查過的就現在去查；做不到的就換方法繼續試；使用者說過的照做不要再問；真的還沒查到的，直接寫「還沒查到」和下一步。"}
 
@@ -579,6 +625,8 @@ def after_tool(payload: dict) -> str | None:
         return None
     st["hidden"] = None
     save(sid, st)
+    if not held(sid):
+        return "【回答檢查（hook）】你剛才那段說明使用者已經看到了，但有地方沒通過；最後的回答用一句「更正：」講清楚，不要整段重講：\n" + _why(h["problems"])
     return "【回答檢查（hook）】你剛才那段說明沒通過檢查，使用者沒看到；最後的回答要把正確的內容講清楚：\n" + _why(h["problems"])
 
 
