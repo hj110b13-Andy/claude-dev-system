@@ -56,6 +56,8 @@ class HookCase(unittest.TestCase):
             self.fetch_calls.append(1)
             return self.fetch_result
         self.ug.fetch = fake_fetch
+        self.claude_p_calls = []
+        self.ug._usage_via_claude_p = lambda sync: self.claude_p_calls.append(sync) or False  # 不在測試裡真的叫 claude
         self.proj = self.tmp / "proj"
         (self.proj / ".claude").mkdir(parents=True)
         (self.proj / ".git").mkdir()
@@ -269,7 +271,7 @@ class D_StdinUtf8(HookCase):
         zh = self.tmp / "中文專案"
         (zh / ".git").mkdir(parents=True)
         self.usage()
-        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.home))
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.home), CDS_USAGE_CLAUDE_P="0")
         env.pop("PYTHONUTF8", None)
         env.pop("PYTHONIOENCODING", None)
         payload = {"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": str(zh), "prompt": "嗨"}
@@ -849,3 +851,48 @@ class P_EnvSwitches(HookCase):
     def test_other_values_keep_config(self):
         os.environ["CDS_TASKCHECK"] = "1"
         self.assertTrue(self.ug._task_check(str(self.proj))[0])
+
+
+# ---------------- Q：沒有登入憑證的雲端改用 claude -p 讀用量（0.66.0） ----------------
+class Q_UsageViaClaudeP(HookCase):
+    """使用者 2026-12-22：「請想辦法讓第 4 項用量提醒在沒有 .credentials.json 的雲端也能讀到用量」。"""
+
+    def setUp(self):
+        super().setUp()
+        for n in ("CDS_USAGE_ALERT", "CDS_USAGE_CLAUDE_P"):
+            self.addCleanup(os.environ.pop, n, None)
+            os.environ.pop(n, None)
+        self.real = load_hook(self.home)._usage_via_claude_p  # 沒被 HookCase 換掉的那一份
+
+    def test_hook_spawns_background_when_fetch_fails(self):
+        self.run_main({"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": str(self.proj)})
+        self.assertEqual(self.claude_p_calls, [False], "hook 讀不到端點要在背景叫 claude -p（不等結果）")
+
+    def test_print_waits_and_shows_new_numbers(self):
+        def fake(sync):
+            self.claude_p_calls.append(sync)
+            self.usage(five_hour_pct=42.0, seven_day_pct=77.0, source="claude-p")
+            return True
+        self.ug._usage_via_claude_p = fake
+        import io
+        import contextlib
+        buf = io.StringIO()
+        with mock.patch.object(sys, "argv", ["usage_guard.py", "--print"]), contextlib.redirect_stdout(buf):
+            self.ug.main()
+        self.assertEqual(self.claude_p_calls, [True])
+        self.assertIn("已改用 claude -p 讀到用量", buf.getvalue())
+        self.assertIn("5 小時 42%", buf.getvalue())
+
+    def test_background_command_and_switches(self):
+        with mock.patch("subprocess.Popen") as popen:
+            self.assertFalse(self.real(False))
+            cmd = popen.call_args[0][0]
+            self.assertEqual(cmd[1:], [str(REPO / "tools" / "gate.py"), "usage"])
+            popen.reset_mock()
+            os.environ["CDS_USAGE_CLAUDE_P"] = "0"
+            self.real(False)
+            popen.assert_not_called()
+            os.environ.pop("CDS_USAGE_CLAUDE_P")
+            os.environ["CDS_USAGE_ALERT"] = "0"
+            self.real(False)
+            popen.assert_not_called()

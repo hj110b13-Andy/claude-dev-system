@@ -365,6 +365,9 @@ class ToolReminders(unittest.TestCase):
         import contextlib
         saved = (ug.fetch, ug.USAGE, ug.BOARD_FILE, sys.stdin)
         ug.fetch = lambda: None  # 離線／憑證過期
+        saved_cp = ug._usage_via_claude_p
+        ug._usage_via_claude_p = lambda sync: False  # 不在測試裡真的叫 claude
+        self.addCleanup(setattr, ug, "_usage_via_claude_p", saved_cp)
         ug.USAGE = str(self.tmp / "state" / "usage.json")
         ug.BOARD_FILE = str(self.tmp / "state" / "board.md")
         sys.stdin = io.StringIO(json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "git add -A"},

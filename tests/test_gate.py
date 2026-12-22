@@ -323,7 +323,7 @@ class Hook(unittest.TestCase):
 
     def test_end_to_end(self):
         with tempfile.TemporaryDirectory(dir=ROOT.parent) as td:
-            env = {**{k: v for k, v in os.environ.items() if k != "CDS_GATE_OFF"}, "CLAUDE_CONFIG_DIR": td, "PYTHONUTF8": "1", "CLAUDE_CODE_EXECPATH": "", "PATH": "", "USERPROFILE": td, "HOME": td}
+            env = {**{k: v for k, v in os.environ.items() if k != "CDS_GATE_OFF"}, "CLAUDE_CONFIG_DIR": td, "PYTHONUTF8": "1", "CLAUDE_CODE_EXECPATH": "", "PATH": "", "USERPROFILE": td, "HOME": td, "CDS_USAGE_CLAUDE_P": "0"}
             Path(td, "state").mkdir()
 
             def hook(**p):
