@@ -581,7 +581,7 @@ def held(sid: str) -> bool:
     return bool(st["held"])
 
 
-NOT_HELD_TIP = "（這場對話是 VS Code 直接啟動、邊產生邊顯示，畫面扣不住；開新對話就會先檢查再顯示。）"
+NOT_HELD_TIP = "（這場對話是 VS Code 直接啟動、邊產生邊顯示，畫面扣不住；開新對話應該就能先檢查再顯示，但還沒實測。）"
 
 
 def _why(problems: list[dict]) -> str:
