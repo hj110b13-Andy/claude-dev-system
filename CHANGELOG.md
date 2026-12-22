@@ -2,6 +2,14 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.65.0（2026-12-22）
+
+使用者：「但你不是說雲端讀不到用量？還是還有方法還沒試過，你再找找並嘗試？」
+- 官方 Agent SDK 文件：`claude -p --output-format stream-json --verbose` 會輸出 `rate_limit_event`（`unifiedWindows.five_hour／seven_day` 的 `utilization`、`resetsAt`）。電腦實測拿到 5h 57%／7d 71%，和用量端點完全相同。
+- `tools/gate.py` 回答檢查呼叫 `claude -p` 改用 stream-json，順便把用量寫進 `state/usage.json`（source=claude-p），hook 照讀；不多花錢。
+- 試過不行的：把 `/usage` 當提示送給 `claude -p`（被當一般問題跑一整輪，$0.25，沒有用量）。
+- 測試：rate_limit_event 寫入 usage.json、沒有事件不動、假 claude 程式要收到 stream-json 參數。
+
 ## 0.64.1（2026-12-22）
 
 - 回答檢查漏收一個字的回覆：`split_words` 只收 2 字以上，使用者回「要」「好」「刪」被丟掉，檢查以為沒經同意（實測 2026-12-22：使用者回「要」後加規則被退回兩次）。改成 1 字以上就收，加測試。

@@ -388,15 +388,62 @@ def ask_model(model: str, system: str, body: str) -> dict | None:
     return None
 
 
+def _record_usage(info: dict) -> None:
+    """0.65.0：claude -p 的 stream-json 輸出有 rate_limit_event（官方 Agent SDK 文件 RateLimitInfo：utilization 0～1、resetsAt Unix 秒），
+    寫進 hook 讀的 state/usage.json。雲端沒有登入憑證、網頁版不跑狀態列，原本讀不到用量（2026-12-22 實測）；回答檢查每則都會呼叫
+    claude -p，順便記下來就不用多花錢。2026-12-22 電腦實測：這裡拿到 5h 57%／7d 71%，和用量端點讀到的完全相同。"""
+    uw = info.get("unifiedWindows") or {}
+    rl = {}
+    for win in ("five_hour", "seven_day"):
+        w = uw.get(win) or ({"utilization": info.get("utilization"), "resetsAt": info.get("resetsAt")} if info.get("rateLimitType") == win else {})
+        if isinstance(w.get("utilization"), (int, float)):
+            rl[win] = {"used_percentage": float(w["utilization"]) * 100, "resets_at": w.get("resetsAt")}
+    if not rl:
+        return
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import statusline_usage as su  # 同一份寫法（usage_guard 讀的欄位）
+        p = str(STATE.parent / "usage.json")
+        try:
+            state = json.loads(Path(p).read_text(encoding="utf-8")) or {}
+        except (OSError, ValueError):
+            state = {}
+        new = su.merge(state, rl, time.time())
+        new["source"] = "claude-p"
+        su.save(p, new)
+    except Exception as e:  # noqa: BLE001  記不到用量不影響檢查
+        log(f"usage 記錄失敗 {type(e).__name__}: {e}")
+
+
+def _parse_stream(text: str) -> dict:
+    """stream-json：每行一個 JSON。回 result 那一行；途中的 rate_limit_event 寫進 usage.json。只有一個 JSON（舊格式）也接受。"""
+    d = None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if o.get("type") == "rate_limit_event":
+            _record_usage(o.get("rate_limit_info") or {})
+        elif o.get("type") == "result" or ("result" in o and d is None):
+            d = o
+    if d is None:
+        raise ValueError("沒有 result")
+    return d
+
+
 def _ask_once(exe: str, env: dict, model: str, system: str, body: str) -> dict | None:
     t0 = time.time()
     r = None
     try:
         r = subprocess.run([exe, "-p", "--model", model, "--system-prompt", system, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
-                            "--no-session-persistence", "--output-format", "json"],
+                            "--no-session-persistence", "--output-format", "stream-json", "--verbose"],
                            input=body.encode("utf-8"), capture_output=True, timeout=MODEL_TIMEOUT,
                            env=env, cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        d = json.loads(r.stdout.decode("utf-8", "replace"))
+        d = _parse_stream(r.stdout.decode("utf-8", "replace"))
         v = json.loads(re.search(r"\{.*\}", d["result"], re.S)[0])  # type: ignore[index]
         u = d.get("usage") or {}
         log(f"model {model} {time.time() - t0:.1f}s in={u.get('input_tokens', 0) + u.get('cache_read_input_tokens', 0) + u.get('cache_creation_input_tokens', 0)} "

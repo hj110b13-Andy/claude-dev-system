@@ -145,6 +145,30 @@ class Confirm(Base):
         self.assertIsNotNone(self.tool(file_path=str(self.d / "a.py")))
 
 
+class UsageFromStream(Base):
+    def test_rate_limit_event_written_to_usage(self):
+        """0.65.0：claude -p stream-json 的 rate_limit_event 寫進 usage.json（雲端讀用量；2026-12-22 電腦實測欄位）。"""
+        import time as _t
+        reset = int(_t.time()) + 3600
+        out = "\n".join([
+            json.dumps({"type": "system", "subtype": "init"}),
+            json.dumps({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "rateLimitType": "five_hour",
+                        "unifiedWindows": {"five_hour": {"utilization": 0.57, "resetsAt": reset},
+                                           "seven_day": {"utilization": 0.71, "resetsAt": reset + 86400}}}}),
+            json.dumps({"type": "result", "result": '{"ok": true}', "usage": {}}),
+        ])
+        d = gate._parse_stream(out)
+        self.assertEqual(d["result"], '{"ok": true}')
+        st = json.loads((gate.STATE.parent / "usage.json").read_text(encoding="utf-8"))
+        self.assertAlmostEqual(st["five_hour_pct"], 57.0)
+        self.assertAlmostEqual(st["seven_day_pct"], 71.0)
+        self.assertEqual(st["source"], "claude-p")
+
+    def test_no_event_keeps_usage(self):
+        gate._parse_stream(json.dumps({"type": "result", "result": "{}"}))
+        self.assertFalse((gate.STATE.parent / "usage.json").exists())
+
+
 class ShortReplies(unittest.TestCase):
     def test_one_char_replies_are_kept(self):
         """0.64.1：使用者回「要」被丟掉，回答檢查誤判沒經同意（2026-12-22）。"""
@@ -187,7 +211,7 @@ class Reply(Base):
     def test_real_call_arguments_parse(self):
         """真的呼叫路徑（假的 claude 程式）：參數、輸入、輸出解析都要通；2026-12-22 曾因參數寫錯每次都失敗、壞回答全被放行。"""
         fake = self.d / "fake.py"
-        fake.write_text("import sys,json\nbody=sys.stdin.read()\nassert '--model' in sys.argv and '-p' in sys.argv\n"
+        fake.write_text("import sys,json\nbody=sys.stdin.read()\nassert '--model' in sys.argv and '-p' in sys.argv and 'stream-json' in sys.argv\n"
                         "print(json.dumps({'result': '{\"ok\":false,\"problems\":[{\"type\":\"A\",\"quote\":\"q\",\"why\":\"' + str(len(body)) + '\"}]}', 'usage': {}}))", encoding="utf-8")
         exe = self.d / ("fake.cmd" if os.name == "nt" else "fake.sh")
         exe.write_text(f'@"{sys.executable}" "{fake}" %*' if os.name == "nt" else f'#!/bin/sh\nexec "{sys.executable}" "{fake}" "$@"\n', encoding="utf-8")
