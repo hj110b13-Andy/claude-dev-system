@@ -780,6 +780,19 @@ def draft_tip(payload: dict) -> str | None:
     return DRAFT_TIP
 
 
+def tip_reset(payload: dict) -> None:
+    """0.71.5：壓縮後草稿提醒已被摘要掉，下一則訊息再提醒一次。使用者 12/23：「你怎麼又在更正了？全域優化系統到底有沒有用啊」
+    （0.71.3 改每場一次後，壓縮 3 次的對話在巡檢回覆沒先檢查草稿，又出兩次更正。）"""
+    sid = payload.get("session_id") or ""
+    if not sid or payload.get("agent_id"):
+        return None
+    st = load(sid)
+    if st.get("tip_shown"):
+        st["tip_again"] = True
+        save(sid, st)
+    return None
+
+
 def draft_check(sid: str, path: str) -> int:
     """gate.py draft <檔>：送出前先用同一套回答檢查判草稿；通過的判定以內容為鍵存起來，送出後 display／stop 直接沿用。"""
     text = Path(path).read_text(encoding="utf-8")

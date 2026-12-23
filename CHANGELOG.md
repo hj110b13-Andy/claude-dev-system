@@ -2,6 +2,12 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.71.5（2026-12-23）
+
+使用者：「你怎麼又在更正了？全域優化系統到底有沒有用啊」。這場對話壓縮 3 次後，巡檢回覆寫了「只剩」「父程序是…」沒先跑 `gate.py draft`，送出後被回答檢查退回、補了兩次更正。根因：0.71.3 改成草稿提醒每場只出現一次，壓縮後那段提醒被摘要掉、不再出現。
+- 壓縮或接續後（SessionStart compact_msg）重設提醒，下一則訊息再提醒一次先檢查草稿。
+- 測試：test_gate Reply.test_draft_tip_only_when_screen_streams（壓縮後再提醒）、test_hooks_audit test_compact_resets_draft_tip。
+
 ## 0.71.4（2026-12-23）
 
 Duet 12/23 08:4x 回報：掛上 secrets 後用量中繼仍失敗，因為容器沒有 `ssh-keygen`，`usage_from_relay` 直接回 False、不寫 log；用 apt 裝 openssh-client 後讀到「來源 relay：5 小時 5%、7 天 12%」。

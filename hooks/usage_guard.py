@@ -1032,6 +1032,7 @@ def compact_msg(cwd, session_id):
             if pa:
                 parts.append(pa)
         if session_id:
+            _gate("tip_reset", {"session_id": session_id})  # 0.71.5：壓縮後下一則訊息再提醒先檢查草稿
             st = _pa_load()
             k = "compactions|" + session_id
             try:

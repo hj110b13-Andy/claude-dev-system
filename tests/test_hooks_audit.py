@@ -394,6 +394,12 @@ class G_DedupeSessions(HookCase):
         self.assertIsNone(self.ug.project_auto_msg(str(self.proj), "S"), "壓縮後下一則不重複")
         self.assertIsNone(self.ug.health_msg(str(self.proj), session_id="S"))
 
+    def test_compact_resets_draft_tip(self):
+        """0.71.5：使用者 12/23「你怎麼又在更正了？」——壓縮後要再提醒先檢查草稿。"""
+        with mock.patch.object(self.ug, "_gate") as g:
+            self.ug.compact_msg(None, "S")
+        g.assert_any_call("tip_reset", {"session_id": "S"})
+
     def test_old_format_state_is_read(self):
         key = os.path.abspath(str(self.proj)).lower()
         day = time.strftime("%Y-%m-%d")
