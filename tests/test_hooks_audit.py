@@ -1025,6 +1025,15 @@ class W_BridgeStatus(HookCase):
         self.assertIn("https://example.com/a 第 88 輪", t)
         self.assertEqual(len(self.ug._bridge_text("字" * 2000)), self.ug.BRIDGE_TEXT_MAX + 1)
 
+    def test_name_is_project_not_cwd(self):
+        """0.73.1：對話中途 cd 到別的資料夾，名稱不變。"""
+        tool = self.home / "claude-dev-system" / "tools" / "bridge.py"
+        tool.parent.mkdir(parents=True, exist_ok=True)
+        tool.write_text("", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"CDS_HOOK_TEST": "", "CLAUDE_PROJECT_DIR": str(self.proj)}), mock.patch("subprocess.Popen") as popen:
+            self.ug.bridge_status({"cwd": str(self.home / "bridge-home"), "prompt": "x", "session_id": "abcdef"}, "start")
+        self.assertEqual(popen.call_args[0][0][5], "proj#abcd 開始：x")
+
     def test_rejected_answer_is_not_sent(self):
         """0.73.0：沒通過檢查、使用者沒看到的回答不可以送給其他 Claude。"""
         base = {"session_id": "s", "cwd": str(self.proj)}
@@ -1068,7 +1077,7 @@ class W_BridgeStatus(HookCase):
         def stop(sid="s"):
             self.run_main({"hook_event_name": "Stop", "session_id": sid, "cwd": str(self.proj), "last_assistant_message": "好"})
 
-        with mock.patch.dict(os.environ, {"CDS_HOOK_TEST": ""}), mock.patch("subprocess.Popen") as popen:
+        with mock.patch.dict(os.environ, {"CDS_HOOK_TEST": "", "CLAUDE_PROJECT_DIR": ""}), mock.patch("subprocess.Popen") as popen:
             def said():
                 out = [c[0][0][5] for c in popen.call_args_list if c[0] and "say" in c[0][0]]
                 popen.reset_mock()
@@ -1078,9 +1087,15 @@ class W_BridgeStatus(HookCase):
             self.assertEqual(said(), [], "channel 回合開始、結束都不送")
             stop()
             self.assertEqual(said(), [], "channel 回合沒觸發 UserPromptSubmit 也不送")
+            for note in ("<task-notification>x</task-notification>",
+                         "<system-reminder>[SYSTEM NOTIFICATION]\n<task-notification>x</task-notification></system-reminder>"):
+                ups(note)
+                stop()
+                self.assertEqual(said(), ["proj#s 做完：好"], "0.73.1：背景任務通知的回合只送結論")
+            ups("先做這個")
             ups("<task-notification>x</task-notification>")
             stop()
-            self.assertEqual(said(), [], "背景任務通知的回合也不送")
+            self.assertEqual(said(), ["proj#s 開始：先做這個", "proj#s 做完：好"], "0.73.1：通知不會吃掉使用者那輪的結論（12/24 實際漏送）")
             ups("修首頁")
             stop("other")
             self.assertEqual(said(), ["proj#s 開始：修首頁"], "別場對話結束不算")

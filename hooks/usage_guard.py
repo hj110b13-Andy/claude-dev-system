@@ -1084,10 +1084,14 @@ def bridge_status(payload, phase):
     tool = os.path.join(HOME, "claude-dev-system", "tools", "bridge.py")
     if not os.path.isfile(tool):
         return False
-    proj = os.path.basename(os.path.normpath(payload.get("cwd") or "")) or "?"
+    # 0.73.1：用對話開啟的資料夾當名稱；cwd 會跟著 cd 變，同一場對話曾被叫成 Stock-web、bridge-home（12/24 Duet 認錯）
+    proj = os.path.basename(os.path.normpath(os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or "")) or "?"
     sid = str(payload.get("session_id") or "")
     if phase == "start":
         p = _bridge_text(payload.get("prompt"))
+        if "<task-notification>" in str(payload.get("prompt") or "") and (not p or p.startswith("<task-notification>")):
+            _bridge_turn(sid, True)  # 0.73.1：背景工作做完的回合不送「開始」，但結論要送（原本漏送，Duet 不知道做完沒）
+            return False
         if not p or re.match(r"<(task-notification|system-reminder|command-|local-command|channel)", p):  # 系統自動送進來的提示不算「開始做」
             _bridge_turn(sid, False)  # 上一輪被中斷留下的記號也清掉
             return False
