@@ -2,6 +2,18 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.72.3（2026-12-23）
+
+使用者：「你他媽的怎麼又在一直更正?我不是說過一次講完嗎?要修的話就幹他媽的送出前就修完阿…修好這個問題」。
+- 【回答先檢查（hook）】0.71.3 改成每場只提醒一次後，幾輪之後就漏跑 `gate.py draft`，連「更正」本身也被退回、又補更正。改成：第一次（或壓縮、被退回後）給完整說明，之後每則訊息都給一行短提醒（`DRAFT_TIP_SHORT`），更正也要先檢查。
+- 一併發布 0.72.2 的修正（狀態回報無限迴圈；之前已在本機裝好、還沒推）。
+- 測試：test_gate Reply.test_draft_tip_only_when_screen_streams 改成第二則起給短提醒。
+
+## 0.72.2（2026-12-23）
+
+- 修正共用訊息無限迴圈（12/23 19:48 起實際發生，約每 3 秒一筆「Claude 這輪做完」）：`bridge_status` 開始時會略過 channel 叫醒的回合，結束時卻照送；還在跑舊版收訊程式（沒過濾 status）的視窗又被叫醒。改成這輪送過「開始」才送「做完」（`state/bridge-turn.json` 每場對話一個記號，送完就取走）；背景任務通知的回合同樣不再送。
+- 測試：test_hooks_audit W_BridgeStatus.test_channel_turn_sends_nothing（走 main 的 UserPromptSubmit／Stop）。
+
 ## 0.72.1（2026-12-23）
 
 - 外掛 bridge 版本號 1.0.0 → 1.1.0：0.72.0 改了 channel（略過狀態），但版本號沒變，`claude plugin update` 回「already at the latest version」、快取還是舊檔（12/23 電腦實測）。之後改 `bridge-channel.mjs` 要一起提高 plugin.json 的版本號（test_bridge 會擋）。

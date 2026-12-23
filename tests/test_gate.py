@@ -230,11 +230,11 @@ class Reply(Base):
             self.assertIsNone(gate.draft_tip(p))
         gate.save("s2", {**gate.load("s2")})
         with mock.patch.object(gate, "_streams_live", return_value=True):
-            self.assertIn("gate.py draft", gate.draft_tip({**p, "session_id": "s2"}))
-            self.assertIsNone(gate.draft_tip({**p, "session_id": "s2"}), "0.71.3：同一場只提醒一次（省 token）")
+            self.assertEqual(gate.draft_tip({**p, "session_id": "s2"}), gate.DRAFT_TIP)
+            self.assertEqual(gate.draft_tip({**p, "session_id": "s2"}), gate.DRAFT_TIP_SHORT, "0.72.3：之後每則都給一行短提醒，不再只一次")
             st = gate.load("s2"); st["tip_again"] = True; gate.save("s2", st)
             self.assertIn("gate.py draft", gate.draft_tip({**p, "session_id": "s2"}), "被退回後再提醒一次")
-            self.assertIsNone(gate.draft_tip({**p, "session_id": "s2"}))
+            self.assertEqual(gate.draft_tip({**p, "session_id": "s2"}), gate.DRAFT_TIP_SHORT)
             gate.tip_reset({"session_id": "s2"})
             self.assertIn("gate.py draft", gate.draft_tip({**p, "session_id": "s2"}), "0.71.5：壓縮後再提醒一次")
 

@@ -759,6 +759,7 @@ def held(sid: str) -> bool:
     return bool(st["held"])
 
 
+DRAFT_TIP_SHORT = "【回答先檢查（hook）】有結論、數字、「完成／都／只剩」就先寫草稿跑 `gate.py draft <檔>`，通過才送（更正也一樣）。"
 DRAFT_TIP = ("【回答先檢查（hook）】這場對話的畫面邊產生邊顯示，送出後才檢查只能再補「更正」。回覆裡有結論、數字、"
              "「完成／都／只剩／沒問題」這類說法時：先把整則草稿寫到暫存檔，跑 `py -3 ~/.claude/claude-dev-system/tools/gate.py draft <檔>`"
              "（雲端用 python3），沒通過就改到通過，再把草稿一字不差送出（送出後的檢查直接沿用這次結果，不再花一次）。只有過程說明、問句時不用。")
@@ -772,12 +773,13 @@ def draft_tip(payload: dict) -> str | None:
     sid = payload.get("session_id") or ""
     if held(sid):
         return None
-    st = load(sid)  # 0.71.3：每場只提醒一次，之後只在回答被退回後再提醒（使用者 12/23 要省 token，原本每則訊息都注入）
-    if st.get("tip_shown") and not st.get("tip_again"):
-        return None
+    st = load(sid)
+    # 0.72.3：第一次給完整說明，之後每則訊息都給一行短提醒。使用者 12/23：「你他媽的怎麼又在一直更正?我不是說過一次講完嗎?
+    # 要修的話就幹他媽的送出前就修完阿」——0.71.3 改成每場只提醒一次後，壓縮或幾輪之後就漏跑 gate.py draft，連「更正」本身也被退回。
+    first = not st.get("tip_shown") or st.get("tip_again")
     st["tip_shown"], st["tip_again"] = True, False
     save(sid, st)
-    return DRAFT_TIP
+    return DRAFT_TIP if first else DRAFT_TIP_SHORT
 
 
 def tip_reset(payload: dict) -> None:

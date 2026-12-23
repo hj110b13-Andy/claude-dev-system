@@ -1014,6 +1014,43 @@ class W_BridgeStatus(HookCase):
         self.assertIn("開始：幫我修首頁 第二行", args[5])
         self.assertIn("這輪做完", popen.call_args_list[1][0][0][5])
 
+    def test_channel_turn_sends_nothing(self):
+        """0.72.2：12/23 實際發生的無限迴圈——channel 叫醒的回合結束時照送「這輪做完」，又叫醒舊版收訊程式。走 main 測真正的 hook 路徑。"""
+        tool = self.home / "claude-dev-system" / "tools" / "bridge.py"
+        tool.parent.mkdir(parents=True, exist_ok=True)
+        tool.write_text("", encoding="utf-8")
+        ch = '<channel source="plugin:bridge:bridge" from="pc" id="1">\nClaude 這輪做完\n</channel>'
+
+        def ups(prompt, sid="s"):
+            self.run_main({"hook_event_name": "UserPromptSubmit", "prompt": prompt, "session_id": sid, "cwd": str(self.proj)})
+
+        def stop(sid="s"):
+            self.run_main({"hook_event_name": "Stop", "session_id": sid, "cwd": str(self.proj), "last_assistant_message": "好"})
+
+        with mock.patch.dict(os.environ, {"CDS_HOOK_TEST": ""}), mock.patch("subprocess.Popen") as popen:
+            def said():
+                out = [c[0][0][5] for c in popen.call_args_list if c[0] and "say" in c[0][0]]
+                popen.reset_mock()
+                return out
+            ups(ch)
+            stop()
+            self.assertEqual(said(), [], "channel 回合開始、結束都不送")
+            stop()
+            self.assertEqual(said(), [], "channel 回合沒觸發 UserPromptSubmit 也不送")
+            ups("<task-notification>x</task-notification>")
+            stop()
+            self.assertEqual(said(), [], "背景任務通知的回合也不送")
+            ups("修首頁")
+            stop("other")
+            self.assertEqual(said(), ["proj 開始：修首頁"], "別場對話結束不算")
+            stop()
+            stop()
+            self.assertEqual(said(), ["proj 這輪做完"], "使用者的回合照送，而且只送一次")
+            ups("被中斷的一輪")
+            ups(ch)
+            stop()
+            self.assertEqual(said(), ["proj 開始：被中斷的一輪"], "中斷留下的記號不會讓 channel 回合誤送")
+
 
 class V_RulesDigest(HookCase):
     """0.71.3：規則檔只差安裝器版本標記不提醒（使用者 12/23 要省 token）；內容真的改了才提醒。"""

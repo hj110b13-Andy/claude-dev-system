@@ -986,22 +986,46 @@ def _refresh_cloud_script(script):
         return False
 
 
+BRIDGE_TURN_STATE = os.path.join(STATE_DIR, "bridge-turn.json")  # {session_id: 送出「開始」的時間}
+BRIDGE_TURN_KEEP = 200  # 自己定的：最多記幾場對話
+
+
+def _bridge_turn(sid, begin):
+    """0.72.2：記下／取走「這輪送過開始」的記號。取走時回傳原本有沒有記號；寫不回去也回 False（寧可少送，不可重複送）。"""
+    st = _load_json_state(BRIDGE_TURN_STATE)
+    had = st.pop(sid, None) is not None
+    if begin:
+        st[sid] = time.time()
+
+    def prune(d):
+        for k in list(d)[:max(0, len(d) - BRIDGE_TURN_KEEP)]:
+            d.pop(k, None)
+    return _save_json_state(BRIDGE_TURN_STATE, st, prune=prune) and had
+
+
 def bridge_status(payload, phase):
     """0.72.0：每場對話自動在共用訊息管道記一筆「現在在做什麼」（kind=status，不叫醒任何 Claude、不耗 token）。
     使用者 12/23：「雲端、duet、電腦三者都要」「所以你隨時都知道本機在幹嘛嗎?」——Duet 被問或開工前查 /bridge/recent 就是當下狀況。
-    CDS_BRIDGE_STATUS=0 關掉；agent 不送；背景跑不擋 hook。"""
+    CDS_BRIDGE_STATUS=0 關掉；agent 不送；背景跑不擋 hook。
+    0.72.2：這輪送過「開始」才送「做完」。原本由 channel 叫醒的回合只略過開始、照送做完，沒過濾 status 的舊收訊程式又被叫醒，
+    變成無限迴圈（12/23 19:48 起約每 3 秒一筆「這輪做完」）。"""
     if env_off("BRIDGE_STATUS") or payload.get("agent_id") or os.environ.get("CDS_HOOK_TEST"):
         return False
     tool = os.path.join(HOME, "claude-dev-system", "tools", "bridge.py")
     if not os.path.isfile(tool):
         return False
     proj = os.path.basename(os.path.normpath(payload.get("cwd") or "")) or "?"
+    sid = str(payload.get("session_id") or "")
     if phase == "start":
         p = " ".join(str(payload.get("prompt") or "").split())
         if not p or re.match(r"<(task-notification|system-reminder|command-|local-command|channel)", p):  # 系統自動送進來的提示不算「開始做」
+            _bridge_turn(sid, False)  # 上一輪被中斷留下的記號也清掉
             return False
+        _bridge_turn(sid, True)
         text = f"{proj} 開始：{p[:60]}{'…' if len(p) > 60 else ''}"
     else:
+        if not _bridge_turn(sid, False):
+            return False
         text = f"{proj} 這輪做完"
     try:
         import subprocess
