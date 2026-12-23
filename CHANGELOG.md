@@ -2,6 +2,13 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.71.6（2026-12-23）
+
+使用者：「你都開始做及驗證」。12/23 雲端實測：主機自動更新到 0.71.5，但 `~/.claude/cds-cloud-setup.sh` 仍是 12/22 第一次下載的版本（沒有 need_ssh_keygen），所以仍沒有 ssh-keygen——更新只換系統本體，不換開機腳本。
+- `cds-cloud-setup.sh start`：更新後用原始碼那份換掉自己，再用新版重跑一次 start。
+- `usage_guard.py` 每小時自動更新前，先用已更新的原始碼（`CDS_SRC`，預設 `~/.cds-src`）換掉舊開機腳本（已經在跑的舊主機也換得到）。
+- 測試：test_hooks_audit U_CloudAutoUpdate.test_refreshes_stale_script_from_source、test_cloud_setup test_start_refreshes_self。
+
 ## 0.71.5（2026-12-23）
 
 使用者：「你怎麼又在更正了？全域優化系統到底有沒有用啊」。這場對話壓縮 3 次後，巡檢回覆寫了「只剩」「父程序是…」沒先跑 `gate.py draft`，送出後被回答檢查退回、補了兩次更正。根因：0.71.3 改成草稿提醒每場只出現一次，壓縮後那段提醒被摘要掉、不再出現。

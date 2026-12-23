@@ -118,6 +118,13 @@ EOF
   rm -f "$t"
 }
 
+refresh_self() {  # 0.71.6：更新只換系統本體，~/.claude/cds-cloud-setup.sh 一直是第一次下載的舊版（12/23 雲端實測 0.71.5 主機的開機腳本仍是 12/22 版、沒有 need_ssh_keygen）
+  local n="$SRC/installer/cloud/cds-cloud-setup.sh"
+  [ -f "$n" ] && ! cmp -s "$n" "$CH/cds-cloud-setup.sh" || return 1
+  cp "$n" "$CH/cds-cloud-setup.sh.part" && mv "$CH/cds-cloud-setup.sh.part" "$CH/cds-cloud-setup.sh" && say "開機腳本已換成新版" && return 0
+  return 1
+}
+
 do_update() {  # C：GitHub 上的 VERSION 比已安裝新就更新
   local have want
   have="$(cat "$CH/claude-dev-system/config/VERSION" 2>/dev/null)"
@@ -148,7 +155,7 @@ do_apply() {  # B：套用開關
 
 case "${1:-install}" in
   install) do_install ;;
-  start)   if on CDS_ENABLED && [ -f "$CH/claude-dev-system/manifest.json" ]; then do_update; fi; do_apply
+  start)   if on CDS_ENABLED && [ -f "$CH/claude-dev-system/manifest.json" ]; then do_update; refresh_self && exec bash "$CH/cds-cloud-setup.sh" start; fi; do_apply
            if on CDS_ENABLED && [ -f "$CH/claude-dev-system/manifest.json" ]; then fetch_keys; fi ;;
   apply)   do_apply ;;
 esac

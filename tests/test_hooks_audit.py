@@ -983,6 +983,18 @@ class U_CloudAutoUpdate(HookCase):
             self.assertEqual(popen.call_count, 2)
             self.assertEqual(popen.call_args[0][0][1:], [str(self.home / "cds-cloud-setup.sh"), "start"])
 
+    def test_refreshes_stale_script_from_source(self):
+        """0.71.6：12/23 雲端實測 0.71.5 主機的開機腳本仍是舊版（沒有 need_ssh_keygen）。"""
+        script = self.home / "cds-cloud-setup.sh"
+        script.write_bytes(b"old")
+        src = self.home / "src"
+        (src / "installer" / "cloud").mkdir(parents=True)
+        (src / "installer" / "cloud" / "cds-cloud-setup.sh").write_bytes(b"new need_ssh_keygen")
+        with mock.patch("subprocess.Popen"), mock.patch.dict(os.environ, {"CLAUDE_CODE_REMOTE": "true", "CDS_SRC": str(src)}):
+            self.assertTrue(self.ug.cloud_autoupdate(time.time()))
+        self.assertEqual(script.read_bytes(), b"new need_ssh_keygen")
+        self.assertFalse(self.ug._refresh_cloud_script(str(script)), "相同就不換")
+
 
 class V_RulesDigest(HookCase):
     """0.71.3：規則檔只差安裝器版本標記不提醒（使用者 12/23 要省 token）；內容真的改了才提醒。"""

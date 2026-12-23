@@ -35,6 +35,11 @@ class CloudSetupScript(unittest.TestCase):
     def test_always_exit_zero(self):
         self.assertEqual(self.s.rstrip().splitlines()[-1], "exit 0", "官方：setup script 非 0 會讓對話開不起來")
 
+    def test_start_refreshes_self(self):
+        """0.71.6：start 更新後要換掉自己並用新版重跑（12/23 雲端實測舊腳本沒有 need_ssh_keygen）。"""
+        self.assertIn('refresh_self && exec bash "$CH/cds-cloud-setup.sh" start', self.s)
+        self.assertIn("need_ssh_keygen", self.s.split("\ndo_apply() {")[1].split("\n}\n")[0])
+
     def test_lf_only(self):
         self.assertNotIn(b"\r\n", SCRIPT.read_bytes(), "Linux 執行，不可有 CRLF")
 

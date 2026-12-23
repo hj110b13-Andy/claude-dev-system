@@ -964,6 +964,28 @@ CLOUD_UPD_STATE = os.path.join(STATE_DIR, "cloud-update.json")
 CLOUD_UPD_EVERY = 3600  # 自己定的：雲端每小時最多檢查一次新版
 
 
+def _refresh_cloud_script(script):
+    """0.71.6：舊版開機腳本不會換掉自己（12/23 雲端實測 0.71.5 主機的 ~/.claude/cds-cloud-setup.sh 仍是 12/22 版），
+    跑之前先用已更新的原始碼那份（CDS_SRC，預設 ~/.cds-src）換掉；改名是原子操作，正在跑的舊腳本不受影響。"""
+    src = os.path.join(os.environ.get("CDS_SRC") or os.path.expanduser("~/.cds-src"), "installer", "cloud", "cds-cloud-setup.sh")
+    try:
+        if not os.path.isfile(src):
+            return False
+        with open(src, "rb") as f:
+            new = f.read()
+        with open(script, "rb") as f:
+            if f.read() == new:
+                return False
+        tmp = script + ".part"
+        with open(tmp, "wb") as f:
+            f.write(new)
+        os.replace(tmp, script)
+        return True
+    except OSError as e:
+        _hook_debug("cloud_script_refresh", {"error": repr(e)[:300]})
+        return False
+
+
 def cloud_autoupdate(now=None):
     """0.71.1：已經在跑的雲端對話也要更新（使用者 12/23：「一更新或一修改任何設定等，原本的對話也能馬上更新」；
     實測：雲端對話開工時是 0.65.1，之後發的版本都沒更新到）。雲端（CLAUDE_CODE_REMOTE=true）每小時在背景跑一次
@@ -973,6 +995,7 @@ def cloud_autoupdate(now=None):
     script = os.path.join(HOME, "cds-cloud-setup.sh")
     if not os.path.exists(script):
         return False
+    _refresh_cloud_script(script)
     now = now or time.time()
     try:
         st = _load_json_state(CLOUD_UPD_STATE)
