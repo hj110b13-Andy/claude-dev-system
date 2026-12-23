@@ -62,14 +62,32 @@ const stateF = path.join(stateDir, ONCE ? "bridge-listen-last-id.txt" : "bridge-
 let last = fs.existsSync(stateF) ? Number(fs.readFileSync(stateF, "utf8")) || 0 : 0;
 let quit = null;
 
+// 0.73.0：把最近動態（含狀態）存一份在電腦，hook 讀它帶進每場對話（使用者 12/24：「應該要讓 bridge-home當你與duet還有雲端之間的橋樑，
+// 讓彼此隨時都知道現在其他claude在幹嘛才對吧」）。不叫醒 Claude、不耗 token。連上時與每 2 分鐘整份重抓，斷線漏掉的也補得回來。
+const feedF = path.join(stateDir, "bridge-recent.json");
+let feed = [];
+function saveFeed() {
+  const tmp = `${feedF}.${process.pid}.tmp`;
+  try { fs.writeFileSync(tmp, JSON.stringify({ rows: feed })); fs.renameSync(tmp, feedF); } catch (e) { log("存最近動態失敗：" + e.message); }
+}
+async function refreshFeed() {
+  try {
+    const r = await fetch(`https://${HOST}/bridge/recent?n=100`, { headers: { "X-Bridge-Token": token }, signal: AbortSignal.timeout(20000) });
+    if (r.ok) { feed = await r.json(); saveFeed(); }
+  } catch (e) { log("抓最近動態失敗：" + e.message); }
+}
+if (!ONCE && token) setInterval(refreshFeed, 120000);
+
 function connect() {
   if (!token) { if (ONCE) process.exit(1); return; }
   const ws = new WebSocket(`wss://${HOST}/bridge/ws?token=${encodeURIComponent(token)}&since=${last}`);
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
+    if (!ONCE && m.event === "open") refreshFeed();
     if (m.event === "open") { if (!last) { last = m.last; fs.writeFileSync(stateF, String(last)); } return; }
     if (m.id <= last) return;
     last = m.id; fs.writeFileSync(stateF, String(last));
+    if (!ONCE) { feed = [...feed.filter((x) => x.id !== m.id), m].slice(-100); saveFeed(); }
     if (m.kind === "status") return;  // 0.72.0：自動狀態只給人查（bridge.py recent），不叫醒 Claude
     if (ONCE) {
       console.log(`共用訊息 ${m.time} [${m.from}] ${m.text}`);

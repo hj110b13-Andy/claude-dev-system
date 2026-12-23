@@ -2,6 +2,14 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.73.0（2026-12-24）
+
+使用者：「這樣是治標不治本，應該要讓 bridge-home當你與duet還有雲端之間的橋樑，讓彼此隨時都知道現在其他claude在幹嘛才對吧」。
+- 狀態內容：原本只送使用者訊息前 60 字，還會被 `<browser_instruction>` 等系統文字佔滿（12/24 01:56 實際發生）；「做完」沒有內容。改成送完整原話與結論（各最多 600 字），先去掉系統文字、遮掉疑似金鑰；「做完」移到回答檢查之後，被退回的回答不送。
+- bridge-home 的收訊外掛把最近動態即時存到 `state/bridge-recent.json`（不叫醒 Claude、不耗 token）；沒有外掛的環境用 `bridge.py recent --save`。
+- 新 hook 標籤【其他 Claude 現況（hook）】：使用者傳訊息時帶入其他對話、雲端、Duet 上次之後的新動態。
+- 外掛 1.2.0 → 1.3.0。測試：test_hooks_audit W_BridgeStatus 三項、test_bridge test_recent_save_writes_feed。
+
 ## 0.72.4（2026-12-23）
 
 使用者：「雲端、duet、電腦三者都要」「我要你直接能跟duet，給我做到就對了」「做」。

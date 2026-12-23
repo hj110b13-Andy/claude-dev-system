@@ -1005,14 +1005,55 @@ class W_BridgeStatus(HookCase):
         tool.write_text("", encoding="utf-8")
         with mock.patch.dict(os.environ, {"CDS_HOOK_TEST": ""}), mock.patch("subprocess.Popen") as popen:
             self.assertTrue(self.ug.bridge_status({"cwd": str(self.proj), "prompt": "幫我修首頁\n第二行"}, "start"))
-            self.assertTrue(self.ug.bridge_status({"cwd": str(self.proj)}, "done"))
+            self.assertTrue(self.ug.bridge_status({"cwd": str(self.proj), "last_assistant_message": "首頁\n修好了"}, "done"))
             self.assertFalse(self.ug.bridge_status({"cwd": str(self.proj), "prompt": "x", "agent_id": "a"}, "start"), "agent 不送")
             with mock.patch.dict(os.environ, {"CDS_BRIDGE_STATUS": "0"}):
                 self.assertFalse(self.ug.bridge_status({"cwd": str(self.proj), "prompt": "x"}, "start"))
         args = popen.call_args_list[0][0][0]
         self.assertEqual(args[2:5], ["say", "--kind", "status"])
         self.assertIn("開始：幫我修首頁 第二行", args[5])
-        self.assertIn("這輪做完", popen.call_args_list[1][0][0][5])
+        self.assertIn("做完：首頁 修好了", popen.call_args_list[1][0][0][5])
+
+    def test_text_is_users_words_without_secrets(self):
+        """0.73.0：12/24 01:56 實際送出的是「<browser_instruction># Claude in Chrome…」，看不到使用者說什麼。"""
+        t = self.ug._bridge_text("<browser_instruction># Claude in Chrome</browser_instruction>重開電腦會換新的嗎？\n<pasted_content id=\"1\">\n> 引文\n</pasted_content>")
+        self.assertEqual(t, "重開電腦會換新的嗎？ > 引文")
+        fake = "gh" + "p_" + "a1B2" * 9
+        t = self.ug._bridge_text(f"用 {fake} 登入，密碼：abc12345，看 https://example.com/a 第 88 輪")
+        self.assertNotIn(fake, t)
+        self.assertNotIn("abc12345", t)
+        self.assertIn("https://example.com/a 第 88 輪", t)
+        self.assertEqual(len(self.ug._bridge_text("字" * 2000)), self.ug.BRIDGE_TEXT_MAX + 1)
+
+    def test_rejected_answer_is_not_sent(self):
+        """0.73.0：沒通過檢查、使用者沒看到的回答不可以送給其他 Claude。"""
+        base = {"session_id": "s", "cwd": str(self.proj)}
+        with mock.patch.object(self.ug, "bridge_status") as bs, mock.patch.object(self.ug, "verify_guard", return_value={"decision": "block", "reason": "x"}):
+            self.run_main(dict(base, hook_event_name="Stop", last_assistant_message="錯的"))
+            bs.assert_not_called()
+        with mock.patch.object(self.ug, "bridge_status") as bs, mock.patch.object(self.ug, "verify_guard", return_value=None), \
+                mock.patch.object(self.ug, "_gate", return_value=None):
+            self.run_main(dict(base, hook_event_name="Stop", last_assistant_message="對的"))
+            bs.assert_called_once()
+
+    def test_peers_injected_once_latest_only(self):
+        """0.73.0：帶入其他 Claude 的新動態：每場只留最新、不含自己、看過的不重複。走 main 測真正的 hook 路徑。"""
+        now = int(time.time() * 1000)
+        rows = [{"id": now - 5000, "from": "pc", "kind": "status", "text": "Stock-web#aaaa 開始：修首頁"},
+                {"id": now - 4000, "from": "pc", "kind": "status", "text": "Stock-web#aaaa 做完：首頁修好"},
+                {"id": now - 3000, "from": "duet", "kind": "msg", "text": "Muse 第 89 輪完成"},
+                {"id": now - 2000, "from": "pc", "kind": "status", "text": "proj#mine 開始：我自己"},
+                {"id": now - 13 * 3600 * 1000, "from": "cloud", "kind": "status", "text": "x#bbbb 開始：太舊"}]
+        os.makedirs(self.ug.STATE_DIR, exist_ok=True)
+        Path(self.ug.BRIDGE_FEED).write_text(json.dumps({"rows": rows}, ensure_ascii=False), encoding="utf-8")
+        p = {"hook_event_name": "UserPromptSubmit", "prompt": "好", "session_id": "mine-1", "cwd": str(self.proj)}
+        c = self.ctx(self.run_main(p))
+        self.assertIn("【其他 Claude 現況（hook）】", c)
+        self.assertIn("Stock-web#aaaa 做完：首頁修好", c)
+        self.assertIn("Muse 第 89 輪完成", c)
+        for no in ("修首頁\n", "正在做：修首頁", "我自己", "太舊"):
+            self.assertNotIn(no, c)
+        self.assertNotIn("其他 Claude 現況", self.ctx(self.run_main(p)), "看過的不重複帶入")
 
     def test_channel_turn_sends_nothing(self):
         """0.72.2：12/23 實際發生的無限迴圈——channel 叫醒的回合結束時照送「這輪做完」，又叫醒舊版收訊程式。走 main 測真正的 hook 路徑。"""
@@ -1042,14 +1083,14 @@ class W_BridgeStatus(HookCase):
             self.assertEqual(said(), [], "背景任務通知的回合也不送")
             ups("修首頁")
             stop("other")
-            self.assertEqual(said(), ["proj 開始：修首頁"], "別場對話結束不算")
+            self.assertEqual(said(), ["proj#s 開始：修首頁"], "別場對話結束不算")
             stop()
             stop()
-            self.assertEqual(said(), ["proj 這輪做完"], "使用者的回合照送，而且只送一次")
+            self.assertEqual(said(), ["proj#s 做完：好"], "使用者的回合照送，而且只送一次")
             ups("被中斷的一輪")
             ups(ch)
             stop()
-            self.assertEqual(said(), ["proj 開始：被中斷的一輪"], "中斷留下的記號不會讓 channel 回合誤送")
+            self.assertEqual(said(), ["proj#s 開始：被中斷的一輪"], "中斷留下的記號不會讓 channel 回合誤送")
 
 
 class V_RulesDigest(HookCase):

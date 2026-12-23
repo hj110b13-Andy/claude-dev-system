@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import platform
 import subprocess
@@ -61,7 +62,21 @@ def say(text: str, sender: str | None = None, kind: str = "msg") -> int:
         return 1
 
 
-def recent(n: int = 30) -> int:
+def feed_path() -> str:
+    return os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"), "state", "bridge-recent.json")
+
+
+def save_feed(rows) -> None:
+    """0.73.0：給 hook 帶入「其他 Claude 現況」用；先寫暫存檔再換名，讀的人不會讀到一半。"""
+    p = feed_path()
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = f"{p}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"rows": rows}, f, ensure_ascii=False)
+    os.replace(tmp, p)
+
+
+def recent(n: int = 30, save: bool = False) -> int:
     """0.72.0：最近動態（各對話自動狀態＋訊息），被問「誰在做什麼」或開工前當下查。"""
     import datetime as dt
     tok = token()
@@ -71,11 +86,13 @@ def recent(n: int = 30) -> int:
     req = urllib.request.Request(f"https://{HOST}/bridge/recent?n={n}", headers={"X-Bridge-Token": tok, "User-Agent": "cds-bridge"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
-            import json
             rows = json.loads(r.read().decode("utf-8"))
     except Exception as e:  # noqa: BLE001
         print(f"讀取失敗：{e}")
         return 1
+    if save:
+        save_feed(rows)
+        return 0
     tz = dt.timezone(dt.timedelta(hours=8))
     for m in rows:
         t = dt.datetime.fromtimestamp(m["id"] / 1000, tz).strftime("%m/%d %H:%M:%S")
@@ -103,13 +120,14 @@ def main(argv=None) -> int:
     p.add_argument("--kind", choices=("msg", "status"), default="msg", help="status＝自動狀態，不叫醒收訊的 Claude")
     rc = sub.add_parser("recent")
     rc.add_argument("n", nargs="?", type=int, default=30)
+    rc.add_argument("--save", action="store_true", help="存到 state/bridge-recent.json 給 hook 用，不印")
     q = sub.add_parser("listen")
     q.add_argument("--once", action="store_true", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "say":
         return say(" ".join(a.text), a.sender, a.kind)
     if a.cmd == "recent":
-        return recent(a.n)
+        return recent(a.n, a.save)
     return listen_once()
 
 

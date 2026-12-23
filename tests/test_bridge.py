@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
 import bridge  # noqa: E402
 
-KNOWN_CHANNEL_HASH = "f44eaa7b3648"  # 對應 plugin.json 1.2.0
+KNOWN_CHANNEL_HASH = "b2d2790bc7b2"  # 對應 plugin.json 1.3.0
 
 
 class Say(unittest.TestCase):
@@ -38,6 +38,20 @@ class Say(unittest.TestCase):
         with mock.patch.object(bridge, "token", return_value=""), mock.patch.object(bridge.urllib.request, "urlopen") as u:
             self.assertEqual(bridge.say("x"), 1)
             u.assert_not_called()
+
+    def test_recent_save_writes_feed(self):
+        """0.73.0：recent --save 寫給 hook 讀的最近動態。"""
+        import tempfile
+
+        class R:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return '[{"id":1,"text":"你好"}]'.encode("utf-8")
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": d}), \
+                mock.patch.object(bridge, "token", return_value="T"), mock.patch.object(bridge.urllib.request, "urlopen", lambda *a, **k: R()):
+            self.assertEqual(bridge.main(["recent", "100", "--save"]), 0)
+            got = json.loads((Path(d) / "state" / "bridge-recent.json").read_text(encoding="utf-8"))
+        self.assertEqual(got, {"rows": [{"id": 1, "text": "你好"}]})
 
     def test_default_from_is_ascii(self):
         with mock.patch.dict(os.environ, {"BRIDGE_FROM": "", "CLAUDE_CODE_REMOTE": "true"}):
@@ -80,7 +94,7 @@ class Plugin(unittest.TestCase):
         root = REPO / "tools" / "bridge-plugin" / "bridge"
         h = hashlib.sha256((root / "bridge-channel.mjs").read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:12]
         ver = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
-        self.assertEqual({"1.2.0": KNOWN_CHANNEL_HASH}.get(ver), h, f"bridge-channel.mjs 改了（{h}）：提高 plugin.json 版本號並更新 KNOWN_CHANNEL_HASH")
+        self.assertEqual({"1.3.0": KNOWN_CHANNEL_HASH}.get(ver), h, f"bridge-channel.mjs 改了（{h}）：提高 plugin.json 版本號並更新 KNOWN_CHANNEL_HASH")
 
 
 if __name__ == "__main__":
