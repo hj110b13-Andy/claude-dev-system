@@ -1,0 +1,7 @@
+{
+  "name": "cds-local",
+  "owner": { "name": "claude-dev-system" },
+  "plugins": [
+    { "name": "bridge", "source": "./bridge", "description": "電腦、雲端、Duet 共用訊息管道的 channel（沒有時效）" }
+  ]
+}

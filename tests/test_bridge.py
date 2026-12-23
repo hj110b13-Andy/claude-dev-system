@@ -51,13 +51,25 @@ class Channel(unittest.TestCase):
                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
         env = {**os.environ, "STOCKWEB_SECRETS_REPO": "invalid/none", "GH_TOKEN": "invalid"}
-        r = subprocess.run([node, str(REPO / "tools" / "bridge-channel.mjs")], input="\n".join(map(json.dumps, msgs)) + "\n",
+        r = subprocess.run([node, str(REPO / "tools" / "bridge-plugin" / "bridge" / "bridge-channel.mjs")], input="\n".join(map(json.dumps, msgs)) + "\n",
                            capture_output=True, text=True, encoding="utf-8", timeout=60, env=env)
         out = [json.loads(x) for x in r.stdout.splitlines() if x.strip()]
         init = next(o for o in out if o.get("id") == 1)["result"]
         self.assertIn("claude/channel", init["capabilities"]["experimental"])
         self.assertIn("bridge.py say", init["instructions"])
         self.assertEqual(next(o for o in out if o.get("id") == 2)["result"], {"tools": []})
+
+
+class Plugin(unittest.TestCase):
+    def test_plugin_layout(self):
+        root = REPO / "tools" / "bridge-plugin"
+        mk = json.loads((root / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+        self.assertEqual(mk["name"], "cds-local")
+        self.assertEqual([p["name"] for p in mk["plugins"]], ["bridge"])
+        self.assertEqual(json.loads((root / "bridge" / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["name"], "bridge")
+        mcp = json.loads((root / "bridge" / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["bridge"]
+        self.assertTrue(mcp["args"][0].endswith("bridge-channel.mjs"))
+        self.assertTrue((root / "bridge" / "bridge-channel.mjs").is_file())
 
 
 if __name__ == "__main__":

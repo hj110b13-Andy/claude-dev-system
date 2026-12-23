@@ -2,6 +2,13 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.71.9（2026-12-23）
+
+使用者：「要放在背景執行，讓我跟現在使用一樣沒有差異，完全察覺不到」「好」（同意寫系統設定與排程）。
+- channel 包成本機外掛 `bridge@cds-local`（`tools/bridge-plugin/`，`bridge-channel.mjs` 搬進去）。系統設定允許清單登記後，用 `--channels` 啟動不跳開發警告，可以在背景自動啟動；設定步驟寫在 docs/cloud.md。
+- 12/23 電腦實測：工作排程「Claude bridge channel」用 conhost --headless 背景啟動，沒有視窗，收到推送並自己回覆。
+- 測試：test_bridge 改指新路徑，另加外掛結構檢查（marketplace、plugin.json、.mcp.json 指向 bridge-channel.mjs）。
+
 ## 0.71.8（2026-12-23）
 
 使用者：「不是你間隔時間去看，而是去讀有沒有新狀態」「你們的共用溝通地方有傳訊息就要馬上了」「這樣會消耗token嗎?」「你不能用沒時效的工具嗎?去找看看，一定有」「可以用在全專案，不限於這個嗎?」。

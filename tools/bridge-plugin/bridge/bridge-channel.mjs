@@ -4,8 +4,8 @@
 // 是 MCP 伺服器把事件直接推進正在跑的對話，沒有時效、沒訊息不叫醒（不耗 token）。
 // 這支連 Worker /bridge/ws（權杖從私人 secrets 讀，不印出），收到新訊息就送 notifications/claude/channel。
 // 不加套件：MCP stdio 是一行一個 JSON-RPC 訊息，只實作 initialize、tools/list（空）、ping。
-// 登記一次：claude mcp add bridge --scope user -- node ~/.claude/claude-dev-system/tools/bridge-channel.mjs
-// 啟動（任何專案資料夾）：claude --dangerously-load-development-channels server:bridge
+// 0.71.9 起包成本機外掛 bridge@cds-local（本資料夾），系統允許清單登記後用 `claude --channels plugin:bridge@cds-local` 啟動、不跳警告；
+// 電腦由工作排程「Claude bridge channel」登入時背景啟動。設定步驟見 docs/cloud.md「共用訊息管道」。
 // --once：不當 channel，等到一則新訊息就印出並結束（給沒開 channel 的對話用背景指令收訊）。
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";

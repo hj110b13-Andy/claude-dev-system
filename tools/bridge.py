@@ -7,7 +7,7 @@
 用法：
   py -3 bridge.py say "<一句話>" [--from pc|cloud|duet]   傳訊（雲端用 python3）
   py -3 bridge.py listen --once                          等到一則新訊息就印出並結束（背景指令用）
-收訊最好用 channel（bridge-channel.mjs，沒有時效）；說明在 docs/cloud.md「共用訊息管道」。
+收訊最好用 channel 外掛 bridge@cds-local（bridge-plugin/，沒有時效）；說明在 docs/cloud.md「共用訊息管道」。
 """
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def say(text: str, sender: str | None = None) -> int:
 
 def listen_once() -> int:
     """交給 node 跑（Node 22+ 內建 WebSocket；Python 標準庫沒有）。"""
-    js = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bridge-channel.mjs")
+    js = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bridge-plugin", "bridge", "bridge-channel.mjs")
     return subprocess.call(["node", js, "--once"])
 
 
