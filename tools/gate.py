@@ -431,7 +431,11 @@ def usage_from_relay(timeout: int = 40) -> bool:
     主機用 setup-token 權杖讀回應標頭的用量；這裡用 secrets 裡的 SSH 私鑰簽「usage|秒數」（ssh-keygen -Y sign -n mis-relay），不另存密鑰。
     使用者 12/23 選「方法 2」，並要到期前提醒。有記到回 True。"""
     cfg = _relay_cfg()
-    if not cfg or not shutil.which("ssh-keygen") or not shutil.which("gh"):
+    if not cfg:
+        return False
+    missing = [t for t in ("ssh-keygen", "gh") if not shutil.which(t)]
+    if missing:  # 0.71.4：Duet 12/23 實測缺 ssh-keygen 時靜靜失敗、查不到原因
+        log(f"usage relay 略過：缺少 {'、'.join(missing)}（Linux 裝 openssh-client）")
         return False
     import urllib.request
     with tempfile.TemporaryDirectory() as td:

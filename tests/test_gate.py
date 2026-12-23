@@ -408,3 +408,14 @@ class UsageRelay(Base):
         with mock.patch.object(gate.subprocess, "run") as run:
             self.assertFalse(gate.usage_from_relay())
             run.assert_not_called()
+
+    def test_missing_ssh_keygen_logged(self):
+        """0.71.4：Duet 12/23 實測容器沒有 ssh-keygen 時靜靜失敗、不寫 log。"""
+        cfgd = gate.HOME / "claude-dev-system" / "config"
+        cfgd.mkdir(parents=True, exist_ok=True)
+        (cfgd / "dispatch-config.json").write_text(json.dumps({"usageRelay": {"url": "https://x/usage", "keyRepo": "o/r", "keyPath": "k"}}), encoding="utf-8")
+        with mock.patch.object(gate.shutil, "which", side_effect=lambda t: None if t == "ssh-keygen" else "x"), \
+                mock.patch.object(gate.subprocess, "run") as run, mock.patch.object(gate, "log") as lg:
+            self.assertFalse(gate.usage_from_relay())
+            run.assert_not_called()
+        self.assertIn("ssh-keygen", lg.call_args[0][0])

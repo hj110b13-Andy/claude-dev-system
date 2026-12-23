@@ -45,6 +45,12 @@ inst() { "$PY" "$SRC/installer/install.py" --claude-home "$CH" "$@"; }
 on() { [ "${!1:-1}" != "0" ]; }   # 變數沒設或不是 0 ＝開
 
 
+need_ssh_keygen() {  # 用量中繼要 ssh-keygen 簽章（Duet 12/23 實測容器沒有它就讀不到用量）；install 與每次 start 都檢查
+  if [ "$(id -u)" = 0 ] && ! command -v ssh-keygen >/dev/null 2>&1; then
+    apt-get install -y -q openssh-client >>"$LOG" 2>&1 || { apt-get update -q >>"$LOG" 2>&1 && apt-get install -y -q openssh-client >>"$LOG" 2>&1; } || say "openssh-client 沒裝上"
+  fi
+}
+
 do_install() {
   say "安裝開始（$CH）"
   fetch_src || { say "❌ 取不到 $REPO"; return 0; }
@@ -55,6 +61,7 @@ do_install() {
   fi
   # ffmpeg 要 apt（只有 root 能裝；雲端開機腳本是 root）
   if [ "$(id -u)" = 0 ] && ! command -v ffmpeg >/dev/null 2>&1; then apt-get install -y -q ffmpeg >>"$LOG" 2>&1 || say "ffmpeg 沒裝上"; fi
+  need_ssh_keygen
   if [ -f "$CH/claude-dev-system/manifest.json" ]; then inst update --with-web --with-video --with-devtools >>"$LOG" 2>&1
   else inst install --with-web --with-video --with-devtools >>"$LOG" 2>&1; fi
   say "install 結束碼 $?"
@@ -127,6 +134,7 @@ do_apply() {  # B：套用開關
     return 0
   fi
   [ -f "$CH/claude-dev-system/manifest.json" ] || do_install
+  need_ssh_keygen
   local G="$CH/claude-dev-system/tools/gate.py"
   if on CDS_GATE; then "$PY" "$G" on >>"$LOG" 2>&1; else "$PY" "$G" off >>"$LOG" 2>&1; fi
   if on CDS_HOOKS; then inst web --usage-guard on >>"$LOG" 2>&1; else inst web --usage-guard off >>"$LOG" 2>&1; fi

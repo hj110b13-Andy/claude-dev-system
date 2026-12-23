@@ -2,6 +2,13 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.71.4（2026-12-23）
+
+Duet 12/23 08:4x 回報：掛上 secrets 後用量中繼仍失敗，因為容器沒有 `ssh-keygen`，`usage_from_relay` 直接回 False、不寫 log；用 apt 裝 openssh-client 後讀到「來源 relay：5 小時 5%、7 天 12%」。
+- `cds-cloud-setup.sh`：`install` 與每次 `start`（含已裝過的主機）缺 `ssh-keygen` 就 apt 裝 openssh-client。
+- `gate.py usage_from_relay`：缺 `ssh-keygen` 或 `gh` 時寫一行 log。
+- 測試：test_gate UsageRelay.test_missing_ssh_keygen_logged。
+
 ## 0.71.3（2026-12-23）
 
 使用者：「現在token耗很兇，這也要優化，要做到同時省token又達到我所有的要求」（續）。這場對話實際看到的兩處浪費：
