@@ -55,6 +55,38 @@ class CloudSetupScript(unittest.TestCase):
         r = subprocess.run([bash, "-n", str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_start_replaces_self_and_reruns_once(self):
+        """0.71.6 實跑：原始碼那份比已裝的新 → start 換掉自己、用新版重跑一次就停（不連網：假的 curl／gh 一律失敗）。
+        使用者 12/23：「你能做的都開始做啊」——雲端要等下次改版才測得到，先在本機實跑。"""
+        bash = _working_bash()
+        if not bash:
+            self.skipTest("沒有能跑的 bash")
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            t = Path(td)
+            ch, src, fake = t / "ch", t / "src" / "installer" / "cloud", t / "bin"
+            (ch / "claude-dev-system" / "config").mkdir(parents=True)
+            src.mkdir(parents=True)
+            fake.mkdir()
+            for tool in ("curl", "gh"):
+                (fake / tool).write_bytes(b"#!/bin/sh\nexit 1\n")
+            (ch / "claude-dev-system" / "manifest.json").write_text("{}", encoding="utf-8")
+            (ch / "cds-cloud-setup.sh").write_bytes(SCRIPT.read_bytes())
+            (src / "cds-cloud-setup.sh").write_bytes(SCRIPT.read_bytes().replace(b"\non() {", b"\n# NEW-MARKER\non() {", 1))
+            def pos(p):  # Git Bash 的 PATH 用冒號分隔，C:/… 會被拆開 → 換成 /c/…
+                s = str(p).replace("\\", "/")
+                return f"/{s[0].lower()}{s[2:]}" if len(s) > 1 and s[1] == ":" else s
+            (ch / "claude-dev-system" / "config" / "VERSION").write_text((REPO / "config" / "VERSION").read_text(encoding="utf-8"), encoding="utf-8")
+            cmd = (f'chmod +x "{pos(fake)}"/*; export PATH="{pos(fake)}:$PATH" CLAUDE_CONFIG_DIR="{pos(ch)}" '
+                   f'CDS_SRC="{pos(t / "src")}" CDS_PY=true; bash "{pos(ch)}/cds-cloud-setup.sh" start')
+            r = subprocess.run([bash, "-c", cmd], capture_output=True, text=True, encoding="utf-8", timeout=120)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(b"NEW-MARKER", (ch / "cds-cloud-setup.sh").read_bytes())
+            log = (ch / "cds-cloud.log").read_text(encoding="utf-8")
+            self.assertEqual(log.count("開機腳本已換成新版"), 1, log)
+            self.assertIn("開關已套用", log)
+            self.assertIn("查不到最新版本", log, "假的 curl 要生效，不可連網")
+
 
 class StatuslineUsage(unittest.TestCase):
     """雲端讀不到登入憑證 → 狀態列的 rate_limits 寫進 usage.json，usage_guard 照讀（官方狀態列文件 Available data）。"""
