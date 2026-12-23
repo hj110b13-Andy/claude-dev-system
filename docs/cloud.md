@@ -52,3 +52,12 @@ exit 0
 - 用量（0.65.0）：雲端沒有登入憑證檔、沒有 OAuth token 變數、網頁版不執行狀態列；改由回答檢查呼叫 `claude -p`（stream-json）時讀 `rate_limit_event` 寫進 usage.json。回答檢查關掉（CDS_GATE=0）時就讀不到。〔0.66.0 改：讀不到端點時 usage_guard 自己叫一次最小的 `claude -p`（haiku）讀用量，`--print` 當場等、hook 在背景跑，不再依賴回答檢查〕
 - 開新對話選了專案時，環境「存放庫」裡的 secrets 不會一起掛上：開工腳本會用【雲端金鑰（hook）】請 Claude 自己 add_repo 再重跑 start。
 - 電腦改了用量門檻或派工表，要把 `~/.claude/claude-dev-system/config/dispatch-config.json` 再複製到 secrets repo 的 `claude-dev-system/`，雲端才會跟上。
+
+## 共用訊息管道（0.71.8）
+
+使用者 12/23：「你們的共用溝通地方有傳訊息就要馬上了」「你不能用沒時效的工具嗎?」「可以用在全專案，不限於這個嗎?」。
+
+- **傳**（任何專案、電腦／雲端／Duet）：`py -3 ~/.claude/claude-dev-system/tools/bridge.py say "<一句話>"`（雲端 `python3`；`--from pc|cloud|duet`，沒給就看環境）。送到 Cloudflare Worker stockweb-mis `/bridge`（Stock-web `scripts/cloud/mis-worker.js`，Durable Object 免費方案，超額只失敗不收費），權杖在私人 secrets `stock-web/bridge.env`（雲端先 add_repo 掛 secrets）。
+- **收（沒有時效，建議）**：官方 channels（研究預覽版）。登記一次：`claude mcp add bridge --scope user -- node ~/.claude/claude-dev-system/tools/bridge-channel.mjs`；之後在任何專案資料夾跑 `claude --dangerously-load-development-channels server:bridge`，啟動時自己選「I am using this for local development」。訊息一到就推進那場對話。
+- **收（沒開 channel 的對話）**：背景指令 `py -3 ~/.claude/claude-dev-system/tools/bridge.py listen --once`，收到一則新訊息才結束叫醒 Claude；官方背景指令最長 2 小時，到期重掛。Monitor 最長 30 分鐘到期會叫醒、耗 token，不用。
+- 共用任務板仍是 Stock-web `docs/bridge/TASKS.md`；訊息只放一句摘要，細節寫任務板或信箱。

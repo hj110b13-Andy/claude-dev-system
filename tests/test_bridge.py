@@ -1,0 +1,64 @@
+"""0.71.8 共用訊息管道（tools/bridge.py、tools/bridge-channel.mjs）。使用者 12/23：「你們的共用溝通地方有傳訊息就要馬上了」
+「你不能用沒時效的工具嗎?」「可以用在全專案，不限於這個嗎?」。不連網：權杖與送出都用假的。"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "tools"))
+import bridge  # noqa: E402
+
+
+class Say(unittest.TestCase):
+    def test_posts_with_token_and_ascii_from(self):
+        seen = {}
+
+        class R:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return b'{"id":1,"listeners":1}'
+
+        def fake(req, timeout=0):
+            seen.update(url=req.full_url, data=req.data, h={k.lower(): v for k, v in req.header_items()})
+            return R()
+        with mock.patch.object(bridge, "token", return_value="T0K"), mock.patch.object(bridge.urllib.request, "urlopen", fake):
+            self.assertEqual(bridge.say("你好", "duet"), 0)
+        self.assertTrue(seen["url"].endswith("/bridge"))
+        self.assertEqual(seen["data"], "你好".encode("utf-8"))
+        self.assertEqual((seen["h"]["x-bridge-token"], seen["h"]["x-from"]), ("T0K", "duet"))
+
+    def test_no_token_no_send(self):
+        with mock.patch.object(bridge, "token", return_value=""), mock.patch.object(bridge.urllib.request, "urlopen") as u:
+            self.assertEqual(bridge.say("x"), 1)
+            u.assert_not_called()
+
+    def test_default_from_is_ascii(self):
+        with mock.patch.dict(os.environ, {"BRIDGE_FROM": "", "CLAUDE_CODE_REMOTE": "true"}):
+            self.assertEqual(bridge.default_from(), "cloud")
+
+
+class Channel(unittest.TestCase):
+    def test_handshake_declares_channel(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("沒有 node")
+        msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
+        env = {**os.environ, "STOCKWEB_SECRETS_REPO": "invalid/none", "GH_TOKEN": "invalid"}
+        r = subprocess.run([node, str(REPO / "tools" / "bridge-channel.mjs")], input="\n".join(map(json.dumps, msgs)) + "\n",
+                           capture_output=True, text=True, encoding="utf-8", timeout=60, env=env)
+        out = [json.loads(x) for x in r.stdout.splitlines() if x.strip()]
+        init = next(o for o in out if o.get("id") == 1)["result"]
+        self.assertIn("claude/channel", init["capabilities"]["experimental"])
+        self.assertIn("bridge.py say", init["instructions"])
+        self.assertEqual(next(o for o in out if o.get("id") == 2)["result"], {"tools": []})
+
+
+if __name__ == "__main__":
+    unittest.main()
