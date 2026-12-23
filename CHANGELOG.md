@@ -2,6 +2,12 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.72.4（2026-12-23）
+
+使用者：「雲端、duet、電腦三者都要」「我要你直接能跟duet，給我做到就對了」「做」。
+- 電腦主動叫醒 Duet：SendMessage 找不到 Duet、電腦建排程接續 Duet 對話被伺服器拒絕（「Ask the agent to set it up instead」）→ 請 Duet 自己在 stock-web 頻道建 pc-wake 排程 `trig_01YMucB9c84WP1zWUAKThRez`，電腦用 RemoteTrigger run 觸發。12/23 實測：21:33:49 觸發，Duet 21:34:50 回「pc-wake 叫醒成功」。
+- core.md「電腦、雲端、Duet 互通」與 bridge channel 說明加這個用法；外掛 1.1.0 → 1.2.0。
+
 ## 0.72.3（2026-12-23）
 
 使用者：「你他媽的怎麼又在一直更正?我不是說過一次講完嗎?要修的話就幹他媽的送出前就修完阿…修好這個問題」。

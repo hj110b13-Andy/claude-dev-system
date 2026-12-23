@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
 import bridge  # noqa: E402
 
-KNOWN_CHANNEL_HASH = "b1f74b69355a"  # 對應 plugin.json 1.1.0
+KNOWN_CHANNEL_HASH = "f44eaa7b3648"  # 對應 plugin.json 1.2.0
 
 
 class Say(unittest.TestCase):
@@ -80,7 +80,7 @@ class Plugin(unittest.TestCase):
         root = REPO / "tools" / "bridge-plugin" / "bridge"
         h = hashlib.sha256((root / "bridge-channel.mjs").read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:12]
         ver = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
-        self.assertEqual({"1.1.0": KNOWN_CHANNEL_HASH}.get(ver), h, f"bridge-channel.mjs 改了（{h}）：提高 plugin.json 版本號並更新 KNOWN_CHANNEL_HASH")
+        self.assertEqual({"1.2.0": KNOWN_CHANNEL_HASH}.get(ver), h, f"bridge-channel.mjs 改了（{h}）：提高 plugin.json 版本號並更新 KNOWN_CHANNEL_HASH")
 
 
 if __name__ == "__main__":
