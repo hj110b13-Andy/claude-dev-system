@@ -2,6 +2,10 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.72.1（2026-12-23）
+
+- 外掛 bridge 版本號 1.0.0 → 1.1.0：0.72.0 改了 channel（略過狀態），但版本號沒變，`claude plugin update` 回「already at the latest version」、快取還是舊檔（12/23 電腦實測）。之後改 `bridge-channel.mjs` 要一起提高 plugin.json 的版本號（test_bridge 會擋）。
+
 ## 0.72.0（2026-12-23）
 
 使用者：「所以你隨時都知道本機在幹嘛嗎?」（Duet 回「大約每小時會知道一次」）「雲端、duet、電腦三者都要，我一開始不就說過了嗎?」。

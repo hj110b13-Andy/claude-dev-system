@@ -13,6 +13,8 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
 import bridge  # noqa: E402
 
+KNOWN_CHANNEL_HASH = "b1f74b69355a"  # 對應 plugin.json 1.1.0
+
 
 class Say(unittest.TestCase):
     def test_posts_with_token_and_ascii_from(self):
@@ -70,6 +72,15 @@ class Plugin(unittest.TestCase):
         mcp = json.loads((root / "bridge" / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["bridge"]
         self.assertTrue(mcp["args"][0].endswith("bridge-channel.mjs"))
         self.assertTrue((root / "bridge" / "bridge-channel.mjs").is_file())
+
+    def test_plugin_version_bumped_with_channel(self):
+        """改了 bridge-channel.mjs 卻沒提高 plugin.json 版本號，`claude plugin update` 不會更新快取（12/23 實測）。
+        記錄目前內容雜湊：雜湊變了就要一起改版本號與這裡的對照。"""
+        import hashlib
+        root = REPO / "tools" / "bridge-plugin" / "bridge"
+        h = hashlib.sha256((root / "bridge-channel.mjs").read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:12]
+        ver = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+        self.assertEqual({"1.1.0": KNOWN_CHANNEL_HASH}.get(ver), h, f"bridge-channel.mjs 改了（{h}）：提高 plugin.json 版本號並更新 KNOWN_CHANNEL_HASH")
 
 
 if __name__ == "__main__":
