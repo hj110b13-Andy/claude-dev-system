@@ -7,6 +7,7 @@
 用法：
   py -3 bridge.py say "<一句話>" [--from pc|cloud|duet]   傳訊（雲端用 python3）
   py -3 bridge.py listen --once                          等到一則新訊息就印出並結束（背景指令用）
+  py -3 bridge.py recent [筆數]                           最近動態（各對話自動回報的狀態＋訊息）
 收訊最好用 channel 外掛 bridge@cds-local（bridge-plugin/，沒有時效）；說明在 docs/cloud.md「共用訊息管道」。
 """
 from __future__ import annotations
@@ -43,13 +44,13 @@ def default_from() -> str:
     return "linux" if platform.system() == "Linux" else "pc"
 
 
-def say(text: str, sender: str | None = None) -> int:
+def say(text: str, sender: str | None = None, kind: str = "msg") -> int:
     tok = token()
     if not tok:
         print("讀不到 bridge 權杖（雲端先 add_repo 掛上 hj110b13-Andy/secrets）")
         return 1
     req = urllib.request.Request(f"https://{HOST}/bridge", data=text.encode("utf-8"), method="POST",
-                                 headers={"X-Bridge-Token": tok, "X-From": (sender or default_from())[:40],
+                                 headers={"X-Bridge-Token": tok, "X-From": (sender or default_from())[:40], "X-Kind": kind,
                                           "Content-Type": "text/plain; charset=utf-8", "User-Agent": "cds-bridge"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
@@ -58,6 +59,28 @@ def say(text: str, sender: str | None = None) -> int:
     except Exception as e:  # noqa: BLE001
         print(f"傳送失敗：{e}")
         return 1
+
+
+def recent(n: int = 30) -> int:
+    """0.72.0：最近動態（各對話自動狀態＋訊息），被問「誰在做什麼」或開工前當下查。"""
+    import datetime as dt
+    tok = token()
+    if not tok:
+        print("讀不到 bridge 權杖（雲端先 add_repo 掛上 hj110b13-Andy/secrets）")
+        return 1
+    req = urllib.request.Request(f"https://{HOST}/bridge/recent?n={n}", headers={"X-Bridge-Token": tok, "User-Agent": "cds-bridge"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            import json
+            rows = json.loads(r.read().decode("utf-8"))
+    except Exception as e:  # noqa: BLE001
+        print(f"讀取失敗：{e}")
+        return 1
+    tz = dt.timezone(dt.timedelta(hours=8))
+    for m in rows:
+        t = dt.datetime.fromtimestamp(m["id"] / 1000, tz).strftime("%m/%d %H:%M:%S")
+        print(t, f"[{m.get('from')}]", "（狀態）" if m.get("kind") == "status" else "", m.get("text", ""))
+    return 0
 
 
 def listen_once() -> int:
@@ -77,11 +100,16 @@ def main(argv=None) -> int:
     p = sub.add_parser("say")
     p.add_argument("text", nargs="+")
     p.add_argument("--from", dest="sender")
+    p.add_argument("--kind", choices=("msg", "status"), default="msg", help="status＝自動狀態，不叫醒收訊的 Claude")
+    rc = sub.add_parser("recent")
+    rc.add_argument("n", nargs="?", type=int, default=30)
     q = sub.add_parser("listen")
     q.add_argument("--once", action="store_true", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "say":
-        return say(" ".join(a.text), a.sender)
+        return say(" ".join(a.text), a.sender, a.kind)
+    if a.cmd == "recent":
+        return recent(a.n)
     return listen_once()
 
 

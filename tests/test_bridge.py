@@ -30,7 +30,7 @@ class Say(unittest.TestCase):
             self.assertEqual(bridge.say("你好", "duet"), 0)
         self.assertTrue(seen["url"].endswith("/bridge"))
         self.assertEqual(seen["data"], "你好".encode("utf-8"))
-        self.assertEqual((seen["h"]["x-bridge-token"], seen["h"]["x-from"]), ("T0K", "duet"))
+        self.assertEqual((seen["h"]["x-bridge-token"], seen["h"]["x-from"], seen["h"]["x-kind"]), ("T0K", "duet", "msg"))
 
     def test_no_token_no_send(self):
         with mock.patch.object(bridge, "token", return_value=""), mock.patch.object(bridge.urllib.request, "urlopen") as u:

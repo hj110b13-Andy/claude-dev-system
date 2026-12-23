@@ -996,6 +996,25 @@ class U_CloudAutoUpdate(HookCase):
         self.assertFalse(self.ug._refresh_cloud_script(str(script)), "相同就不換")
 
 
+class W_BridgeStatus(HookCase):
+    """0.72.0：每場對話自動送「現在在做什麼」到共用訊息（使用者 12/23：「雲端、duet、電腦三者都要」）。"""
+
+    def test_sends_status_in_background(self):
+        tool = self.home / "claude-dev-system" / "tools" / "bridge.py"
+        tool.parent.mkdir(parents=True, exist_ok=True)
+        tool.write_text("", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"CDS_HOOK_TEST": ""}), mock.patch("subprocess.Popen") as popen:
+            self.assertTrue(self.ug.bridge_status({"cwd": str(self.proj), "prompt": "幫我修首頁\n第二行"}, "start"))
+            self.assertTrue(self.ug.bridge_status({"cwd": str(self.proj)}, "done"))
+            self.assertFalse(self.ug.bridge_status({"cwd": str(self.proj), "prompt": "x", "agent_id": "a"}, "start"), "agent 不送")
+            with mock.patch.dict(os.environ, {"CDS_BRIDGE_STATUS": "0"}):
+                self.assertFalse(self.ug.bridge_status({"cwd": str(self.proj), "prompt": "x"}, "start"))
+        args = popen.call_args_list[0][0][0]
+        self.assertEqual(args[2:5], ["say", "--kind", "status"])
+        self.assertIn("開始：幫我修首頁 第二行", args[5])
+        self.assertIn("這輪做完", popen.call_args_list[1][0][0][5])
+
+
 class V_RulesDigest(HookCase):
     """0.71.3：規則檔只差安裝器版本標記不提醒（使用者 12/23 要省 token）；內容真的改了才提醒。"""
 

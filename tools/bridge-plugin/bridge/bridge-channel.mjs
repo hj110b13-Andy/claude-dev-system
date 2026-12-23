@@ -70,6 +70,7 @@ function connect() {
     if (m.event === "open") { if (!last) { last = m.last; fs.writeFileSync(stateF, String(last)); } return; }
     if (m.id <= last) return;
     last = m.id; fs.writeFileSync(stateF, String(last));
+    if (m.kind === "status") return;  // 0.72.0：自動狀態只給人查（bridge.py recent），不叫醒 Claude
     if (ONCE) {
       console.log(`共用訊息 ${m.time} [${m.from}] ${m.text}`);
       if (!quit) quit = setTimeout(() => process.exit(0), 2000);  // 同一批一起收

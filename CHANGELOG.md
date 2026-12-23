@@ -2,6 +2,14 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.72.0（2026-12-23）
+
+使用者：「所以你隨時都知道本機在幹嘛嗎?」（Duet 回「大約每小時會知道一次」）「雲端、duet、電腦三者都要，我一開始不就說過了嗎?」。
+- hook 自動狀態：每場對話送出訊息、做完一輪時，背景送一筆 kind=status 到共用訊息管道（`bridge_status`；不叫醒任何 Claude、不耗 token；`CDS_BRIDGE_STATUS=0` 關掉；agent 不送）。
+- `bridge.py recent [筆數]`：最近動態（各對話的狀態＋訊息），被問「誰在做什麼」或開工前當下查；`say --kind status|msg`。
+- channel 略過 status，只有真正的訊息才叫醒收訊的 Claude。
+- 測試：test_hooks_audit W_BridgeStatus、test_bridge 帶 X-Kind。
+
 ## 0.71.9（2026-12-23）
 
 使用者：「要放在背景執行，讓我跟現在使用一樣沒有差異，完全察覺不到」「好」（同意寫系統設定與排程）。

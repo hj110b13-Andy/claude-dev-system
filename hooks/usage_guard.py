@@ -986,6 +986,33 @@ def _refresh_cloud_script(script):
         return False
 
 
+def bridge_status(payload, phase):
+    """0.72.0：每場對話自動在共用訊息管道記一筆「現在在做什麼」（kind=status，不叫醒任何 Claude、不耗 token）。
+    使用者 12/23：「雲端、duet、電腦三者都要」「所以你隨時都知道本機在幹嘛嗎?」——Duet 被問或開工前查 /bridge/recent 就是當下狀況。
+    CDS_BRIDGE_STATUS=0 關掉；agent 不送；背景跑不擋 hook。"""
+    if env_off("BRIDGE_STATUS") or payload.get("agent_id") or os.environ.get("CDS_HOOK_TEST"):
+        return False
+    tool = os.path.join(HOME, "claude-dev-system", "tools", "bridge.py")
+    if not os.path.isfile(tool):
+        return False
+    proj = os.path.basename(os.path.normpath(payload.get("cwd") or "")) or "?"
+    if phase == "start":
+        p = " ".join(str(payload.get("prompt") or "").split())
+        if not p or re.match(r"<(task-notification|system-reminder|command-|local-command|channel)", p):  # 系統自動送進來的提示不算「開始做」
+            return False
+        text = f"{proj} 開始：{p[:60]}{'…' if len(p) > 60 else ''}"
+    else:
+        text = f"{proj} 這輪做完"
+    try:
+        import subprocess
+        subprocess.Popen([sys.executable, tool, "say", "--kind", "status", text], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return True
+    except Exception as e:  # noqa: BLE001
+        _hook_debug("bridge_status", {"error": repr(e)[:200]})
+        return False
+
+
 def cloud_autoupdate(now=None):
     """0.71.1：已經在跑的雲端對話也要更新（使用者 12/23：「一更新或一修改任何設定等，原本的對話也能馬上更新」；
     實測：雲端對話開工時是 0.65.1，之後發的版本都沒更新到）。雲端（CLAUDE_CODE_REMOTE=true）每小時在背景跑一次
@@ -2683,6 +2710,7 @@ def main():
             _emit({"hookSpecificOutput": {"hookEventName": "MessageDisplay", **out}}, event)
         return
     if event == "Stop":  # 查證守門：只看回覆，不查用量
+        bridge_status(payload, "done")  # 0.72.0
         patrol_sync(payload)
         out = verify_guard(payload) or _gate("stop", payload)
         if out:  # 測試失敗：退回去修程式（是工作不是補格式，照舊）；回答沒通過檢查：使用者沒看到，重寫一則
@@ -2811,6 +2839,8 @@ def main():
         hm = health_msg(hook_cwd, session_id=payload.get("session_id"))  # 盤點過期、CLAUDE.md／交接紀錄過大：同資料夾同對話每天一次
         if hm:
             msgs.append(hm)
+    if event == "UserPromptSubmit":
+        bridge_status(payload, "start")  # 0.72.0：共用訊息自動狀態
     if event in ("UserPromptSubmit", "PostToolUse"):
         cloud_autoupdate(now)  # 0.71.1：雲端已在跑的對話每小時背景檢查新版
     if event in ("UserPromptSubmit", "PostToolUse"):  # 0.70.0：規則檔與語言設定改了，同一輪工作的下一次工具呼叫就提醒（原本等使用者下一則訊息）
