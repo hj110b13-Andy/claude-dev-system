@@ -1,5 +1,5 @@
 {
   "name": "bridge",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "電腦、雲端、Duet 共用訊息管道的 channel：共用訊息一到就推進正在跑的對話（claude-dev-system 0.71.9）"
 }

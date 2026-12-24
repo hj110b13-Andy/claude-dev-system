@@ -18,6 +18,7 @@ import os
 import platform
 import subprocess
 import sys
+import time
 import urllib.request
 
 HOST = os.environ.get("MIS_RELAY_HOST", "stockweb-mis.ai-search-fetch.workers.dev")
@@ -55,11 +56,37 @@ def say(text: str, sender: str | None = None, kind: str = "msg") -> int:
                                           "Content-Type": "text/plain; charset=utf-8", "User-Agent": "cds-bridge"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
-            print(r.read().decode("utf-8", "replace").strip())
-            return 0
+            out = r.read().decode("utf-8", "replace").strip()
     except Exception as e:  # noqa: BLE001
         print(f"傳送失敗：{e}")
         return 1
+    mark_said(out)
+    print(out)
+    return 0
+
+
+def said_dir() -> str:
+    return os.path.join(os.path.dirname(feed_path()), "bridge-said")
+
+
+def mark_said(reply: str) -> None:
+    """0.74.0：記下這則是哪個 Claude 程序送的，收訊外掛才不會把自己說的話又送回來叫醒自己（每次多一次請求）。記不了就算了，只是照舊多叫醒一次。"""
+    pid = os.environ.get("CLAUDE_PID") or ""
+    try:
+        mid = json.loads(reply)["id"]
+        if not pid.isdigit() or not isinstance(mid, int):
+            return
+        d = said_dir()
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, str(mid)), "w", encoding="utf-8") as f:
+            f.write(pid)
+        old = time.time() - 86400
+        for n in os.listdir(d):
+            p = os.path.join(d, n)
+            if n.isdigit() and os.path.getmtime(p) < old:
+                os.remove(p)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
 
 
 def feed_path() -> str:
