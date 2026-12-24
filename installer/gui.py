@@ -701,7 +701,7 @@ class App:
         for n, sv in s["web"]["servers"].items():  # 每個 MCP 兩列：名稱＋功能、狀態＋工具（原本塞一行會被擠到最右邊、工具名從中間斷行）
             var = tk.BooleanVar(value=f.servers.get(n, sv["wanted"]))
             self.server_vars[n] = var
-            if script:
+            if script or sv.get("script_only"):
                 st = ("腳本可用（不註冊 MCP，用到才呼叫）" if n in ready else "未啟用（勾選並套用後腳本即可使用）")
                 st += "＋金鑰版" if (n + "-key") in ready else ("（純免費服務，沒有金鑰機制）" if not sv["keyable"] else "")
                 self._note(webf, gm.MCP_DESC.get(n, ""), wrap=900, row=row, column=1, sticky="w", padx=8)

@@ -460,6 +460,7 @@ def fake_mcp_runner(lay: Layout, calls: list):
 class ScriptTransport(Base):
     """0.30.0 預設：聯網來源不註冊 MCP，只寫 tools/websearch.py 的伺服器清單；`--web-transport` 可切換。不套 mcp_transport。"""
     DEFAULTS = {"parallel", "exa", "context7", "deepwiki", "grepapp", "mslearn", "firecrawl"}
+    SCRIPT_ONLY = {"jina"}  # 不是 MCP：只在腳本的清單裡，任何接法都不註冊
 
     def setUp(self):
         super().setUp()
@@ -479,9 +480,9 @@ class ScriptTransport(Base):
         self.assertEqual(code, 0, "\n".join(log))
         self.assertEqual(self.servers(), {})
         self.assertEqual([c for c in self.calls if c[0] == "add"], [])
-        self.assertEqual(set(self.registry()), self.DEFAULTS)
+        self.assertEqual(set(self.registry()), self.DEFAULTS | self.SCRIPT_ONLY)
         code, vlog = commands.verify(self.lay, check_claude=False)
-        self.assertTrue(any("tools/websearch.py" in x and "伺服器清單 7 個" in x for x in vlog), "\n".join(vlog))
+        self.assertTrue(any("tools/websearch.py" in x and "伺服器清單 8 個" in x for x in vlog), "\n".join(vlog))
 
     def test_switch_mcp_then_script_removes_registrations(self):
         commands.apply(self.lay, PY, repo=REPO, mode="install", with_web=True, runner=self.runner)
@@ -491,8 +492,22 @@ class ScriptTransport(Base):
         code, log = commands.web_config(self.lay, transport="script", runner=self.runner)
         self.assertEqual(code, 0, "\n".join(log))
         self.assertEqual(self.servers(), {})
-        self.assertEqual(set(self.registry()), self.DEFAULTS)
+        self.assertEqual(set(self.registry()), self.DEFAULTS | self.SCRIPT_ONLY)
         self.assertEqual(mf.load(self.lay.manifest)["web"]["mcpAdded"], [])
+
+    def test_jina_is_never_registered_and_can_be_disabled(self):
+        """jina 是一般 HTTP 服務：註冊成 MCP 會變成一個永遠連不上的伺服器；關掉後腳本清單也要拿掉。"""
+        commands.apply(self.lay, PY, repo=REPO, mode="install", with_web=True, runner=self.runner)
+        self.assertEqual(self.registry()["jina"]["kind"], "reader")
+        commands.web_config(self.lay, transport="mcp", runner=self.runner)
+        self.assertNotIn("jina", self.servers())
+        self.assertFalse([c for c in self.calls if "jina" in c])
+        self.assertIn("jina", self.registry(), "改用 MCP 接法時腳本仍能用 jina")
+        code, vlog = commands.verify(self.lay, check_claude=False)
+        self.assertFalse([x for x in vlog if "jina" in x], "verify 不可把 jina 當成沒註冊的 MCP")
+        code, log = commands.web_config(self.lay, disable=("jina",), runner=self.runner)
+        self.assertEqual(code, 0, "\n".join(log))
+        self.assertNotIn("jina", self.registry())
 
     def test_bad_transport_rejected(self):
         commands.apply(self.lay, PY, repo=REPO, mode="install", with_web=True, runner=self.runner)

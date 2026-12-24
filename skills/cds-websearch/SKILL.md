@@ -17,7 +17,7 @@ description: 上網搜尋、抓整頁、查程式庫文件、GitHub repo、微�
 |---|---|---|
 | 一般搜尋 | `websearch.py search "查詢字" [--n 5]` | parallel → exa → tavily → firecrawl 的 search |
 | 指定一家 | `websearch.py search "…" --via exa`（`--via exa-key` 只用金鑰版、`--via exa-key2` 從第 2 把金鑰開始） | 同上，只用那一家 |
-| 讀整頁 | `websearch.py fetch https://… [--objective "要找什麼"]` | parallel web_fetch → exa → tavily_extract → firecrawl_scrape |
+| 讀整頁 | `websearch.py fetch https://… [--objective "要找什麼"]` | parallel web_fetch → exa → tavily_extract → jina（免金鑰、只能讀頁）→ firecrawl_scrape |
 | 程式庫文件 | `websearch.py call context7 resolve-library-id '{"libraryName":"requests","query":"timeout"}'`，再 `call context7 query-docs '{…}'` | context7 |
 | GitHub repo 架構 | `websearch.py call deepwiki ask_wiki_question '{"repoName":"owner/repo","question":"…"}'` | deepwiki |
 | 真實程式碼範例（百萬個公開 repo） | `websearch.py call grepapp searchGitHub '{"query":"X-Tavily-Access-Mode","language":["Python"]}'`（字串／正規表示式，不是自然語言） | grepapp |

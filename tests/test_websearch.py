@@ -158,6 +158,86 @@ class SaveAndRegistry(unittest.TestCase):
         self.assertIn("install.py web", buf.getvalue())
 
 
+class JinaReader(unittest.TestCase):
+    """jina（Jina Reader）不是 MCP：POST 網址、回 Markdown。下面的回應是 2026-12-24 免金鑰實測的真實格式（正文縮短）。"""
+    OK = "Title: Example Domain\n\nURL Source: https://example.com/\n\nMarkdown Content:\n# 標題\n\n內文\n"
+    TARGET_403 = ("Title: Just a moment...\n\nURL Source: https://www.dcard.tw/f\n\nWarning: Target URL returned error 403: Forbidden\n"
+                  "Warning: This page maybe requiring CAPTCHA, please make sure you are authorized to access this page.\n\nMarkdown Content:\n## 正在執行安全驗證\n")
+    SPEC = {"url": "https://r.jina.ai/", "headers": {"x-no-cache": "true"}, "kind": "reader"}
+
+    def serve(self, status=200, body=OK):
+        """真的開一個本機 HTTP 伺服器，連標頭、POST 內文、狀態碼都實際走一遍。"""
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        seen = []
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append((dict(self.headers), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                self.send_response(status)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(body.encode("utf-8"))
+
+            def log_message(self, *_a):
+                pass
+        srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return {**self.SPEC, "url": f"http://127.0.0.1:{srv.server_port}/"}, seen
+
+    def fetch(self, spec, url="https://x", others=None):
+        saved = ws._post
+        ws._post = FakeServers(others or {})
+        self.addCleanup(setattr, ws, "_post", saved)
+        reg = {**{n: {"url": n, "headers": {}} for n in (others or {})}, "jina": spec}
+        return ws.run_chain(reg, ws.FETCH_ORDER, lambda s: ws.fetch_args(s, url, None), log=lambda *_: None)
+
+    def test_url_with_query_hash_and_chinese_goes_in_the_body(self):
+        spec, seen = self.serve()
+        url = "https://zh.wikipedia.org/wiki/臺北市?action=view#地理"
+        self.assertEqual(self.fetch(spec, url), ("jina", self.OK))
+        headers, body = seen[0]
+        self.assertEqual(body, {"url": url})
+        self.assertEqual({k.lower(): v for k, v in headers.items()}["x-no-cache"], "true")
+
+    def test_used_after_mcp_services_and_before_firecrawl(self):
+        spec, seen = self.serve()
+        self.assertEqual(self.fetch(spec, others={"parallel": "ok:P", "firecrawl": "ok:F"})[0], "parallel")
+        self.assertEqual(seen, [], "前面的服務讀得到就不用 jina")
+        self.assertEqual(self.fetch(spec, others={"parallel": "down", "exa": "limit", "firecrawl": "ok:F"})[0], "jina")
+        self.assertNotIn("jina", ws.SEARCH_ORDER)
+
+    def test_target_error_inside_200_moves_on(self):
+        spec, _ = self.serve(body=self.TARGET_403)
+        self.assertEqual(self.fetch(spec, others={"firecrawl": "ok:F"}), ("firecrawl", "F"))
+        with self.assertRaisesRegex(ws.CallError, "目標網站回 403"):
+            self.fetch(spec)
+
+    def test_rate_limit_and_other_http_errors_move_on(self):
+        for status in (429, 403, 422):  # 429＝超過每分鐘 20 次；403＝Jina 不讀的網域；422＝網址解析不到
+            with self.subTest(status=status):
+                spec, _ = self.serve(status, '{"code":%d}' % status)
+                self.assertEqual(self.fetch(spec, others={"firecrawl": "ok:F"})[0], "firecrawl")
+
+    def test_empty_page_is_a_failure_but_the_words_in_the_article_are_not(self):
+        with self.assertRaises(ws.CallError):
+            ws.reader_text("Title: x\n\nURL Source: u\n\nMarkdown Content:\n\n")
+        article = self.OK + "Warning: Target URL returned error 403: Forbidden\n"
+        self.assertEqual(ws.reader_text(article), article)
+
+    def test_call_and_tools_explain_the_only_tool(self):
+        with self.assertRaisesRegex(ws.CallError, "read_url"):
+            ws.call_tool(self.SPEC, "search", {})
+        saved = ws.load_registry
+        ws.load_registry = lambda: {"jina": self.SPEC}
+        self.addCleanup(setattr, ws, "load_registry", saved)
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            self.assertEqual(ws.main(["tools", "jina"]), 0)
+        self.assertIn("read_url", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
 

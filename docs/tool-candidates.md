@@ -9,6 +9,7 @@
 | 工具 | 接法 | 依據 |
 |---|---|---|
 | grep.app MCP（Vercel） | `config/web-sources.json` 的 `grepapp`（預設開、免金鑰）；`websearch.py call grepapp searchGitHub '{"query":"…"}'` | [Vercel](https://vercel.com/blog/grep-a-million-github-repositories-via-mcp)；2026-12-01 實測工具名與結果 |
+| Jina Reader 免金鑰讀網頁 | `config/web-sources.json` 的 `jina`（`kind: reader`，預設開）；`websearch.py fetch` 的備援，排在 firecrawl 前，`--via jina` 可指定 | [jina.ai/reader](https://jina.ai/reader/)：免金鑰 20 次／分、以 IP 計；2026-12-24 實測 |
 | markitdown（微軟） | 開發工具元件：pip 裝 `markitdown[pdf,docx,xlsx,pptx]`；core.md 一行規則 | [GitHub](https://github.com/microsoft/markitdown)；本機 0.1.9 實測 |
 | 官方 LSP 外掛 pyright-lsp、typescript-lsp | 開發工具元件：npm 補語言伺服器 → `claude plugin marketplace add anthropics/claude-plugins-official`（沒有才加）→ `claude plugin install … --scope user` | [官方文件](https://code.claude.com/docs/en/plugins/code-intelligence)；`claude plugin details` 實測 Always-on ~0 tok |
 
@@ -18,7 +19,7 @@
 
 | 工具 | 免費額度（來源） | 用途／為什麼值得接 | 注意 |
 |---|---|---|---|
-| Jina 官方 MCP（`https://mcp.jina.ai/v1`） | 讀網頁、截圖、PDF 不用金鑰；有金鑰才開搜尋；新金鑰 1,000 萬 token、一次性（[mcp.jina.ai](https://mcp.jina.ai/)、[Exa 整理](https://exa.ai/blog/best-free-web-search-apis)） | 讀網頁與搜尋的另一個備援；網址參數 `exclude_tools`、`include_tags`、`max_tokens` 可砍工具與回傳長度（省 token） | 免金鑰的 read_url 也許可以先接（不用註冊）；Reader 免金鑰約 20 RPM |
+| Jina 搜尋（官方 MCP `https://mcp.jina.ai/v1`） | 有金鑰才開搜尋；新金鑰 1,000 萬 token、一次性（[mcp.jina.ai](https://mcp.jina.ai/)、[Exa 整理](https://exa.ai/blog/best-free-web-search-apis)） | 搜尋的另一個備援；網址參數 `exclude_tools`、`include_tags`、`max_tokens` 可砍工具與回傳長度（省 token） | 免金鑰讀網頁已另外接好（見上表 Jina Reader） |
 | Linkup | 用工作信箱註冊送 $20、每月補回 $20（[官方](https://docs.linkup.so/pages/documentation/platform/pricing)），約 4,000 次搜尋（[Exa 整理](https://exa.ai/blog/best-free-web-search-apis)） | 每月額度是查到最多的搜尋備援 | 要「professional email」，Gmail 可能不算（推測）；有官方 MCP |
 | LangSearch | 只有免費方案：每日 token 額度、免卡、新帳號 5 次／秒（[官方](https://langsearch.com/pricing)） | 每天重置，其他家月額度用完時補位 | 簡體中文廠商，索引偏好未查 |
 | Serper | 註冊送 2,500 次 Google 搜尋、免卡、一次性（[Exa 整理](https://exa.ai/blog/best-free-web-search-apis)） | Google 索引，台灣在地資訊可能較好（推測） | 只回標題／連結／摘要，要內文還得再 fetch |

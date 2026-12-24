@@ -91,7 +91,7 @@ def _entry(spec: dict, key: str | None = None) -> dict:
         headers = dict(spec.get("keyedHeaders") if spec.get("keyedHeaders") is not None else headers)
     elif key and spec.get("keyHeader"):
         headers[spec["keyHeader"]] = spec.get("keyHeaderPrefix", "") + key
-    return {"url": url, "headers": headers}
+    return {"url": url, "headers": headers, **({"kind": spec["kind"]} if spec.get("kind") else {})}
 
 
 def key_list(value) -> list[str]:
@@ -236,8 +236,9 @@ def transport(local: dict) -> str:
 
 
 def mcp_servers(src: dict, local: dict) -> dict[str, dict]:
-    """要註冊成 MCP 的伺服器：transport＝mcp 才是 desired_servers()，script 時為空（伺服器清單由 desired_registry 寫給腳本）。"""
-    return desired_servers(src, local) if transport(local) == "mcp" else {}
+    """要註冊成 MCP 的伺服器：transport＝mcp 才是 desired_servers()，script 時為空（伺服器清單由 desired_registry 寫給腳本）。
+    標 `"kind"` 的（jina＝reader）不是 MCP，任何接法都只給腳本用，不可註冊。"""
+    return {n: s for n, s in desired_servers(src, local).items() if not s.get("kind")} if transport(local) == "mcp" else {}
 
 
 def registry_path(lay: Layout) -> Path:
@@ -256,7 +257,7 @@ def write_registry(lay: Layout, want: dict[str, dict]) -> None:
             pass
         return
     write_json(p, {"_comment": "claude-dev-system 自動產生（install.py web／update）；tools/websearch.py 讀。含金鑰，勿分享、勿進 repo。",
-                   "servers": {n: {"url": s["url"], "headers": dict(s.get("headers") or {})} for n, s in sorted(want.items())}})
+                   "servers": {n: {"url": s["url"], "headers": dict(s.get("headers") or {}), **({"kind": s["kind"]} if s.get("kind") else {})} for n, s in sorted(want.items())}})
 
 
 def sync_mcp(lay: Layout, old: dict, runner=default_runner, log: list | None = None, defer: bool | None = None) -> dict:

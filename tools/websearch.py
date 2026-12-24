@@ -8,6 +8,8 @@
 伺服器清單（唯一來源）：安裝器 `installer/cds/web.py` 的 desired_servers() 在同步 MCP 時寫出
 `<CLAUDE_HOME>/claude-dev-system/config/websearch-servers.json`（{名稱: {url, headers}}，含金鑰，不進 repo、不印出）。
 
+例外：`jina`（Jina Reader，免金鑰）不是 MCP，是「GET／POST 網址、回 Markdown」的一般 HTTP 服務；清單裡標 `"kind": "reader"`，只用在 fetch。
+
 協定：MCP Streamable HTTP（initialize → notifications/initialized → tools/list／tools/call；回應可能是 JSON 或 SSE）。
 2026-11-25 實測 12 個伺服器全部可用（tavily 免金鑰要 header X-Tavily-Access-Mode: keyless，registry 已含）。
 
@@ -42,7 +44,7 @@ PROTO = "2025-06-18"
 UA = "cds-websearch/0.29"
 TIMEOUT = 60
 SEARCH_ORDER = ["parallel", "exa", "tavily", "firecrawl"]
-FETCH_ORDER = ["parallel", "exa", "tavily", "firecrawl"]
+FETCH_ORDER = ["parallel", "exa", "tavily", "jina", "firecrawl"]  # jina 排在 firecrawl 前：與 web-sources.md「讀整頁的三步」同順序
 LIMIT_HTTP = {402, 429, 500, 502, 503, 504}
 # 伺服器回 200 但內容是「額度用完／限流」的說法（tavily keyless 實測：2026-11-25 回 daily_cap_reached、2026-12-01 回 monthly_cap_reached_bonus_eligible，isError 都沒設）
 LIMIT_TEXT = re.compile(r"(?:daily|monthly|weekly)_cap_reached|rate.?limit|too many requests|quota (?:exceeded|reached)|credits? (?:exhausted|insufficient)"
@@ -165,7 +167,46 @@ def result_text(result: dict) -> str:
     return "\n".join(parts)
 
 
+# Jina Reader（`"kind": "reader"`）：免金鑰每分鐘 20 次、以 IP 計（jina.ai/reader 的速率表；2026-12-24 實測回應標頭 x-ratelimit-limit: 20）。
+# 目標網站擋它時 Jina 自己仍回 HTTP 200，只在開頭寫 Warning（2026-12-24 實測 dcard.tw：200＋「Target URL returned error 403」），
+# 不判斷就會把「Just a moment...」當成網頁內容交出去，而不換下一家。
+READER_TOOL = "read_url"
+READER_TARGET_ERROR = re.compile(r"^Warning: Target URL returned error (\d{3}[^\n]*)", re.M)
+READER_BODY = "Markdown Content:"
+
+
+def reader_text(raw: str) -> str:
+    """檢查 Jina 的 200 回應：目標網站回錯誤或沒有正文就丟 CallError（換下一家），其他原樣回傳（純函式，有測試）。"""
+    head, mark, body = raw.partition(READER_BODY)
+    m = READER_TARGET_ERROR.search(head if mark else raw[:2000])  # 只看正文之前：正文本身可能在講這句話
+    if m:
+        raise CallError(f"目標網站回 {m.group(1).strip()}")
+    if not (body if mark else raw).strip():
+        raise CallError("讀到的頁面沒有內容")
+    return raw
+
+
+def read_page(spec: dict, url: str, timeout: int = TIMEOUT) -> str:
+    """用 Jina Reader 讀一頁。網址放在 POST 內文：含 ?、# 或中文的網址不必接在路徑後面（官方建議帶 # 的網址用 POST）。"""
+    req = urllib.request.Request(spec["url"], data=json.dumps({"url": url}).encode("utf-8"), method="POST",
+                                 headers={"Content-Type": "application/json", "Accept": "text/plain", "User-Agent": UA, **(spec.get("headers") or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code in LIMIT_HTTP:
+            raise LimitError(f"HTTP {e.code}") from None
+        raise CallError(f"HTTP {e.code}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise CallError(f"連線失敗：{type(e).__name__}") from None
+    return reader_text(raw)
+
+
 def call_tool(spec: dict, tool: str, args: dict) -> str:
+    if spec.get("kind") == "reader":
+        if tool != READER_TOOL or not args.get("url"):
+            raise CallError(f"這個服務只能讀網頁：工具 {READER_TOOL}，參數 {{\"url\": \"https://…\"}}")
+        return read_page(spec, args["url"])
     r = rpc(spec, "tools/call", {"name": tool, "arguments": args})
     text = result_text(r)
     if looks_limited(text, bool(r.get("isError"))):
@@ -190,6 +231,7 @@ def fetch_args(svc: str, url: str, objective: str | None):
         "parallel": ("web_fetch", {"urls": [url], **({"objective": objective} if objective else {})}),
         "exa": ("web_fetch_exa", {"urls": [url]}),
         "tavily": ("tavily_extract", {"urls": [url]}),
+        "jina": (READER_TOOL, {"url": url}),
         "firecrawl": ("firecrawl_scrape", {"url": url, "formats": ["markdown"]}),
     }[svc]
 
@@ -410,6 +452,9 @@ def main(argv=None) -> int:
             if not a.args or a.args[0] not in reg:
                 print("用法：tools <伺服器>；可用：" + "、".join(sorted(reg)))
                 return 2
+            if reg[a.args[0]].get("kind") == "reader":
+                print(f"- {READER_TOOL}(url*:string)\n  讀一個網頁、回 Markdown；平常用 `fetch <網址> --via {a.args[0]}`\n（* ＝必填）")
+                return 0
             r = rpc(reg[a.args[0]], "tools/list", {})
             for t in r.get("tools") or []:
                 props = ((t.get("inputSchema") or {}).get("properties") or {})

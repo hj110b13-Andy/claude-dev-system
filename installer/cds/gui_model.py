@@ -58,6 +58,7 @@ MCP_DESC = {  # 視窗 MCP 列的功能說明（一句話）
     "grepapp": "在一百萬個以上公開 GitHub repo 裡用字串／正規表示式搜程式碼（看別人實際怎麼寫）",
     "mslearn": "微軟官方文件（Windows、PowerShell、.NET、Azure、Office）",
     "tavily": "搜尋＋去廣告的乾淨擷取；有金鑰多整站爬",
+    "jina": "讀一整頁網頁（不能搜尋）；前面幾家讀不到時的備援，每分鐘 20 次",
     "firecrawl": "會執行 JavaScript 的網頁抓取，動態頁面抓不到時的第三步",
 }
 TOOL_DESC = {  # 其他功能說明
@@ -684,7 +685,8 @@ def read_state(lay: Layout, repo: Path = REPO, env=env_status, importer=video.de
             on = False
         servers[name] = {"default": bool(spec.get("default")), "wanted": on, "registered": name in have,
                          "key_registered": (name + "-key") in have, "keyable": bool(spec.get("keyParam") or spec.get("keyHeader")),
-                         "tools": spec.get("tools") or [], "note": spec.get("note", "")}
+                         "tools": spec.get("tools") or [], "note": spec.get("note", ""),
+                         "script_only": bool(spec.get("kind"))}  # 不是 MCP（jina）：改用 MCP 接法時也只由腳本呼叫
     keys = {}
     for name, (label, kind, note, url) in KEY_INFO.items():
         vals = web.keys_of(local, name)  # 0.48.0：每個名稱可存多把，依序輪替

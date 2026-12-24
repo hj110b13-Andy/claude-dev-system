@@ -23,7 +23,7 @@
    - `exa`（`web_search_exa`／`web_fetch_exa`）：**語意搜尋**，用「描述想找的頁面」而非關鍵字。
    - `tavily`（`tavily_search`／`extract`；有金鑰多 `crawl`／`map`／`research`）：回傳已去導覽列與廣告，最省 token；要讀整站文件用 `crawl`。
    - `firecrawl`（`firecrawl_scrape`／`search`／`parse`）：**只當讀整頁的第三步**（見 4），不當搜尋起手。
-4. 讀整頁的三步（可判定）：①內建 `WebFetch`（注意它是摘要不是原文，官方「lossy by design」）或 `parallel` `web_fetch`；②抓到空白、亂碼、被擋 → 網址前加 `https://r.jina.ai/` 重抓（免金鑰，約 20 次／分）；③Jina 仍空白或只剩「請啟用 JavaScript」→ `firecrawl_scrape`（會執行頁面 JS）。三步都空才可寫「抓不到」。
+4. 讀整頁的三步（可判定）：①內建 `WebFetch`（注意它是摘要不是原文，官方「lossy by design」）或 `parallel` `web_fetch`；②抓到空白、亂碼、被擋 → Jina（免金鑰，20 次／分）：`websearch.py fetch` 前面幾家讀不到會自動改用，指定用它加 `--via jina`（腳本不能用時，網址前加 `https://r.jina.ai/` 重抓）；③Jina 仍空白或只剩「請啟用 JavaScript」→ `firecrawl_scrape`（會執行頁面 JS）。三步都空才可寫「抓不到」。
 5. 即時數值：第 3 節的開放 API，直接 `WebFetch` 拿 JSON。搜尋引擎索引有延遲、回的是網頁不是數值，不要用它查「現在幾度」「今天匯率」「比特幣多少」。**也不要為了數值直接跳到 `firecrawl_scrape` 抓網頁**（2026-11-01 實測匯率題跳過 API 去抓台銀頁）：匯率先 open.er-api（有 TWD），使用者指定要台銀現金牌告才抓台銀頁，且抓頁仍照第 4 點三步順序。
 6. 同一題不要同時開三個搜尋工具重複查；一個不夠再換下一個，並在回覆說明用了哪個來源。
 

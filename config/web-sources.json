@@ -92,6 +92,18 @@
       ],
       "note": "選用。免金鑰模式需 header X-Tavily-Access-Mode: keyless（只開 search／extract，速率受限）；有金鑰改用 ?tavilyApiKey= 並拿掉該 header（免費方案 1,000 credits／月，含 crawl／map／research）。回傳內容已去導覽列與廣告，較省 token。"
     },
+    "jina": {
+      "url": "https://r.jina.ai/",
+      "kind": "reader",
+      "default": true,
+      "headers": {
+        "x-no-cache": "true"
+      },
+      "tools": [
+        "read_url"
+      ],
+      "note": "免金鑰讀網頁（Jina Reader，把網頁轉成 Markdown），只當 fetch 的備援，不能搜尋。不是 MCP（kind: reader），只由 tools/websearch.py 直接呼叫，改用 MCP 接法時也不註冊。免金鑰每分鐘 20 次、以 IP 計（jina.ai/reader 速率表；2026-12-24 實測回應標頭相同）。x-no-cache：不拿 Jina 的舊快照（同日實測不帶時拿到兩天前的版本）。"
+    },
     "firecrawl": {
       "url": "https://mcp.firecrawl.dev/v2/mcp",
       "default": true,
