@@ -764,7 +764,7 @@ def uninstall(lay: Layout, force: bool = False, restore_backup: bool = False, ru
 
 
 def _python_row(py) -> tuple:
-    """IN-08：hook 用的 Python 還在不在（venv 或 Python 被移除後 7 個 hook 每次都失敗，原本 verify 仍全 ✅）。"""
+    """IN-08：hook 用的 Python 還在不在（venv 或 Python 被移除後 8 個 hook 每次都失敗，原本 verify 仍全 ✅）。"""
     if not py:
         return BAD, "hook 用的 Python：安裝紀錄沒有記錄（重跑 `install.py update`）"
     p = Path(str(py))

@@ -27,7 +27,7 @@ python installer/install.py web --disable exa                       # 關掉某�
 python installer/install.py web --env CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION=1000   # 覆寫 env 值
 python installer/install.py web --off                               # 關閉：移除本工具加的 MCP 與 env，保留 local.json
 python installer/install.py web --usage-alert off                   # 0.60.0：只關用量門檻提醒，其他 hook 功能照常（立即生效；on 開回；環境變數 CDS_USAGE_ALERT=0 也能關）
-python installer/install.py web --usage-guard off                   # 關掉整支 hook（7 個事件都不註冊，立即生效；on 開回）
+python installer/install.py web --usage-guard off                   # 關掉整支 hook（8 個事件都不註冊，立即生效；on 開回）
 ```
 **`--usage-guard off` 關的是整支 `hooks/usage_guard.py`**，不只用量提醒：查證守門、專案自動化、壓縮後重新開工、agent 開工補充與交報告守門、工具後提醒都會一起停（規則文字仍在）。只是不想被用量提醒打斷，用 `--usage-alert off`（0.60.0，或設定視窗「用量門檻提醒」）只關提醒，或改調 `dispatch-config.json` 的 `usageThresholdPct`。
 

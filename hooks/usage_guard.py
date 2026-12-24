@@ -41,6 +41,14 @@ import re
 import sys
 import time
 
+T0 = time.time()  # 這次 hook 開始的時間：settings_ops 註冊的時限（一般 15 秒、Stop 180 秒）到了整支會被砍掉、所有提醒一起消失
+
+
+def time_left(limit):
+    """離時限還有幾秒可用（自己定的：留 3 秒給啟動與輸出）。"""
+    return limit - 3 - (time.time() - T0)
+
+
 DEFAULTS = {"fiveHourLimit": 85.0, "sevenDayLimit": 97.0, "checkTtl": 300, "checkTtlNear": 60, "alertRepeat": 600,
             "nearFiveHour": 70.0, "nearSevenDay": 90.0}
 STALE_REPEAT = 600
@@ -923,8 +931,7 @@ def rules_reload_msg(cwd, session_id, reset=False, now=None):
             files = dict((rec or {}).get("files") or {}) if not reset else {}
             files.update(snap)
             st[session_id] = {"t": now, "files": files}
-            _save_json_state(RR_STATE, st, prune=lambda d: {k: v for k, v in d.items()
-                                                            if isinstance(v, dict) and now - v.get("t", 0) < RR_KEEP_SEC})
+            _save_json_state(RR_STATE, st, prune=lambda d: _drop_old(d, now))
         if not changed:
             return None
         names = "、".join(f"`{shown.get(p, p)}`" for p in sorted(changed))
@@ -934,8 +941,29 @@ def rules_reload_msg(cwd, session_id, reset=False, now=None):
         return None
 
 
+def _drop_old(d, now):
+    """0.74.0：_save_json_state 的 prune 要直接改傳進去的 dict；原本回傳新的，過期的對話從來沒清掉。"""
+    for k in [k for k, v in d.items() if not isinstance(v, dict) or now - v.get("t", 0) >= RR_KEEP_SEC]:
+        del d[k]
+
+
 DONE_SAID = re.compile(r"(?:我|已經?|都)[^。！？\n]{0,12}(?:加|改|設|裝|刪|開|關|貼|按|存|換|登入|授權|上傳|移|填)(?:好|完|上|掉|進去)?了"
-                       r"|我(?:決定|選|同意)|(?:同意|就這樣|照這個|用方法)")
+                       r"|我(?:決定|選|同意)|(?<!不)(?:同意|就這樣|照這個|用方法)")
+DONE_NOT = re.compile(r"還沒|沒有|尚未|不要|別")
+ASKING = re.compile(r"[?？]$|嗎|為什麼|為何|怎麼|是不是|有沒有|難道")
+
+
+def done_said(prompt):
+    """使用者有沒有說「做完了／決定了」。0.74.0：逐小句看，問句（「你都改完了嗎」）、說你做的（「你都改了」）、還沒做的、「不同意」都不算。"""
+    for sent in re.findall(r"[^，,。！!？?；;\n]+[？?]?", prompt or ""):
+        if ASKING.search(sent.strip()):
+            continue
+        for m in DONE_SAID.finditer(sent):
+            if not DONE_NOT.search(m.group(0)) and not re.search(r"你們?$", sent[:m.start()]):
+                return True
+    return False
+
+
 HANDOFF_NAMES = ("PROGRESS.md", "HANDOFF.md", "TODO.md", os.path.join("docs", "progress.md"))
 
 
@@ -943,7 +971,7 @@ def handoff_note_msg(prompt, cwd):
     """0.71.0：使用者說做完了或決定了 → 提醒當下記進交接紀錄（使用者 12/23：「交接紀錄都不完全有遺漏這點，也要改到全域優化系統」；
     起因：使用者說網域都加上了，交接卻還寫「Andy 加網域就能雲端做」）。只在找得到交接紀錄檔的資料夾提醒。"""
     try:
-        if not prompt or not DONE_SAID.search(prompt):
+        if not done_said(prompt):
             return None
         d = os.path.abspath(cwd or ".")
         for _ in range(4):
@@ -1004,11 +1032,12 @@ def _bridge_turn(sid, begin):
 
 
 BRIDGE_TEXT_MAX = 600  # 自己定的：一筆狀態最多幾個字（Worker 上限 1000）
-BRIDGE_SECRET = re.compile(
-    r"(?:sk|pk|rk|xox[abprs]|gh[pousr]|github_pat|glpat|hf|nvapi|gsk|tvly|fc|AIza|ya29|AKIA|eyJ)[-_A-Za-z0-9.]{16,}"
+BRIDGE_SECRET = re.compile(  # 0.74.0：前綴前面不可是英數（task-… 裡的 sk- 不是金鑰）、補 Bearer
+    r"(?<![A-Za-z0-9])(?:sk|pk|rk|xox[abprs]|gh[pousr]|github_pat|glpat|hf|nvapi|gsk|tvly|fc|AIza|ya29|AKIA|eyJ)[-_A-Za-z0-9.]{16,}"
+    r"|(?<=[Bb]earer )[-_A-Za-z0-9.+/=]{12,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"
     r"|(?<![A-Za-z0-9_/.-])(?=[A-Za-z0-9_-]*[0-9])(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{40,}", re.S)
-BRIDGE_SECRET_KV = re.compile(r"((?:password|passwd|token|secret|api[_-]?key|密碼|金鑰|權杖|驗證碼)[ \t]*(?:[:：=]|是|為)[ \t]*)[^\s，。、；]{4,}", re.I)
+BRIDGE_SECRET_KV = re.compile(r"((?:password|passwd|token|secret|api[_-]?key|密碼|金鑰|權杖|驗證碼)[ \t]*(?:[:：=]|是|為)[ \t]*)[「『“\"'（(]?[!-~]{4,}", re.I)  # 值是英數符號才遮（「token：消耗得比較快」是一般句子）
 
 
 def _bridge_text(s):
@@ -1021,6 +1050,7 @@ def _bridge_text(s):
 
 BRIDGE_FEED = os.path.join(STATE_DIR, "bridge-recent.json")  # 電腦由收訊外掛即時寫；沒有外掛的環境（雲端）由 bridge.py recent --save 寫
 BRIDGE_FEED_FRESH = 300  # 自己定的：超過幾秒沒更新就自己抓一次（外掛每 2 分鐘整份重抓）
+BRIDGE_TRY_STATE = os.path.join(STATE_DIR, "bridge-try.json")  # {"at": 上次自己去抓的時間}
 BRIDGE_SEEN_STATE = os.path.join(STATE_DIR, "bridge-seen.json")  # {session_id: 已帶入的最後一筆 id}
 BRIDGE_PEER_HOURS, BRIDGE_PEER_MAX, BRIDGE_PEER_CHARS = 12, 8, 300  # 自己定的：看幾小時內、最多幾列、每列幾字
 BRIDGE_LINE = re.compile(r"^(.{1,80}?#\w{1,4}) (開始|做完)：(.*)$", re.S)
@@ -1035,11 +1065,15 @@ def bridge_peers_msg(payload, now=None):
     try:
         fresh = os.path.isfile(BRIDGE_FEED) and now - os.path.getmtime(BRIDGE_FEED) < BRIDGE_FEED_FRESH
         tool = os.path.join(HOME, "claude-dev-system", "tools", "bridge.py")
-        if not fresh and os.path.isfile(tool) and not os.environ.get("CDS_HOOK_TEST"):
+        wait = min(5, time_left(15))
+        # 0.74.0：抓不到（沒權杖、斷線）也記時間，BRIDGE_FEED_FRESH 秒內不再試；原本每則訊息都多等最多 5 秒
+        tried = now - (_load_json_state(BRIDGE_TRY_STATE).get("at") or 0) < BRIDGE_FEED_FRESH
+        if not fresh and not tried and wait >= 1 and os.path.isfile(tool) and not os.environ.get("CDS_HOOK_TEST"):
             import subprocess
+            _save_json_state(BRIDGE_TRY_STATE, {"at": now})
             try:
                 subprocess.run([sys.executable, tool, "recent", "100", "--save"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                               stderr=subprocess.DEVNULL, timeout=wait, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             except subprocess.TimeoutExpired:
                 pass
         rows = (_load_json_state(BRIDGE_FEED) or {}).get("rows") or []
@@ -1129,8 +1163,11 @@ def cloud_autoupdate(now=None):
         st["at"] = now
         _save_json_state(CLOUD_UPD_STATE, st)
         import subprocess
-        log = open(os.path.join(STATE_DIR, "cloud-update.log"), "a", encoding="utf-8")
-        subprocess.Popen(["bash", script, "start"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        path = os.path.join(STATE_DIR, "cloud-update.log")
+        if os.path.isfile(path) and os.path.getsize(path) > 200_000:  # 自己定的：超過就從頭寫，不無限長大
+            os.truncate(path, 0)
+        with open(path, "a", encoding="utf-8") as log:
+            subprocess.Popen(["bash", script, "start"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
         return True
     except Exception as e:  # noqa: BLE001
         _hook_debug("cloud_autoupdate", {"error": repr(e)[:300]})
@@ -1153,7 +1190,7 @@ def lang_change_msg(session_id, now=None):
         if rec is not None and rec.get("lang") == cur:
             return None
         st[session_id] = {"lang": cur, "t": now}
-        _save_json_state(LANG_STATE, st, prune=lambda d: {k: v for k, v in d.items() if isinstance(v, dict) and now - v.get("t", 0) < RR_KEEP_SEC})
+        _save_json_state(LANG_STATE, st, prune=lambda d: _drop_old(d, now))
         if rec is None:
             return None
         return ("【語言設定已變更（hook）】使用者剛把回覆語言設定改成「" + (cur or "（未設定，照全域規則）") + "」（~/.claude/settings.json 的 language）。"
@@ -2030,6 +2067,8 @@ def sg_judge(prompt, answer):
 SG_AUTO_MARK = ("Another Claude session sent a message", "<task-notification>", "[SYSTEM NOTIFICATION - NOT USER INPUT]",
                 "<agent-message ", "Stop hook feedback:",
                 "This session is being continued from a previous conversation")  # 0.33.0：壓縮後的摘要不是使用者打的字（log 有 6 次被當成提問）
+# 0.74.0：共用訊息（tools/bridge-plugin）叫醒的回合是別的 Claude 傳的，不是使用者的話；別家 channel（例如聊天軟體）可能真的是使用者打的，不算
+SG_BRIDGE_CHANNEL = re.compile(r"<channel\s[^>]*\bsource=[\"'][^\"']*bridge", re.I)
 SG_WAIT_TYPES = {"subagent", "workflow", "teammate", "cloud session"}  # shell／monitor 可能是常駐的伺服器或監看，不算「還在等結果」
 
 
@@ -2038,7 +2077,7 @@ def sg_is_auto(prompt, crons=None):
     if not prompt:
         return False
     head = prompt.lstrip()[:400]
-    if any(m in head for m in SG_AUTO_MARK):
+    if any(m in head for m in SG_AUTO_MARK) or SG_BRIDGE_CHANNEL.match(head):
         return True
     for c in crons or []:
         cp = str((c or {}).get("prompt") or "").strip()
@@ -2767,6 +2806,14 @@ def _gate(fn, payload):
         return None
 
 
+def _gate_deadline(limit):
+    """告訴 gate.py 這次 hook 到什麼時候為止，它的模型呼叫與查詢不超過剩下的時間。"""
+    try:
+        _tool_mod("gate").DEADLINE = time.time() + time_left(limit)
+    except Exception as e:  # noqa: BLE001
+        _hook_debug("gate.deadline", {"error": repr(e)[:300]})
+
+
 def _usage_via_claude_p(sync):
     """0.66.0：用量端點讀不到（雲端沒有 ~/.claude/.credentials.json）就叫 tools/gate.py usage（最小 claude -p 的 rate_limit_event）。
     --print 當場等結果；hook 在背景跑、不拖慢對話（約 4 秒），結果下次 hook 讀 usage.json。只在讀端點失敗、也就是每個 checkTtl 最多一次。
@@ -2793,6 +2840,8 @@ def _usage_via_claude_p(sync):
 
 
 def main():
+    global T0
+    T0 = time.time()
     printing = "--print" in sys.argv
     event = ""
     payload = {}
@@ -2803,13 +2852,17 @@ def main():
         except Exception:
             event = ""
     if event == "MessageDisplay":  # 0.59.0：整則回答檢查過才顯示
+        _gate_deadline(100)
         out = _gate("display", payload)
         if out is not None:
             _emit({"hookSpecificOutput": {"hookEventName": "MessageDisplay", **out}}, event)
         return
     if event == "Stop":  # 查證守門：只看回覆，不查用量
         patrol_sync(payload)
-        out = verify_guard(payload) or _gate("stop", payload)
+        out = verify_guard(payload)
+        if not out:
+            _gate_deadline(180)  # 0.74.0：驗證指令可能已經用掉一兩分鐘，回答檢查只能用剩下的時間
+            out = _gate("stop", payload)
         if out:  # 測試失敗：退回去修程式（是工作不是補格式，照舊）；回答沒通過檢查：使用者沒看到，重寫一則
             _emit(out, event)
             return
@@ -2855,6 +2908,8 @@ def main():
     if event == "UserPromptSubmit" and not payload.get("agent_id") and not sg_is_auto(payload.get("prompt"), payload.get("session_crons")):
         if not os.environ.get("CDS_HOOK_TEST"):  # 0.71.0：手動餵事件測 hook 時不把測試文字記成使用者的話（12/23 曾把「測試」記進待確認句）
             _gate("heard", dict(payload, prompt=sg_clean_prompt(payload.get("prompt"))))  # 0.59.0：使用者每一句話都記下來，動手前要逐句對到做法
+    elif event == "UserPromptSubmit" and not payload.get("agent_id"):
+        _gate("new_turn", payload)
     hook_cwd = None
     if not printing:
         try:
@@ -2924,6 +2979,7 @@ def main():
             msgs.append(f"【用量中繼權杖（hook）】讀用量的主機權杖 {s['relay_renew_by']} 到期（剩 {max(0, int(left))} 天）。請使用者在電腦重跑 "
                         "`claude setup-token`，再照 oracle-cloud-claude-vm PROGRESS 的指令傳到主機，並更新金鑰總表與 secrets。")
     if event == "UserPromptSubmit":
+        _gate_deadline(15)
         dt = _gate("draft_tip", payload)  # 0.67.0：畫面扣不住的對話，提醒送出前先檢查草稿
         if dt:
             msgs.append(dt)

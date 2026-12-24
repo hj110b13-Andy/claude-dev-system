@@ -582,7 +582,7 @@ class App:
         ttk.Label(core, text=f"{MARK[s['installed']]} {'已安裝' if s['installed'] else '尚未安裝（按套用會安裝）'}").pack(anchor="w")
         self.notes.append(ttk.Label(core, text=gm.TOOL_DESC["core"], foreground="#555", wraplength=900, justify="left")); self.notes[-1].pack(anchor="w")
         self.guard_var = tk.BooleanVar(value=f.usage_guard)
-        ttk.Checkbutton(core, text=f"hook 總開關（用量守門、查證守門、專案自動化、壓縮後重新開工、agent 守門都靠它；關掉＝7 個事件全部不註冊。用量提醒到門檻才出現；目前 settings.json：{'已註冊' if s['hooks']['usage_guard'] else '未註冊'}）",
+        ttk.Checkbutton(core, text=f"hook 總開關（用量守門、查證守門、專案自動化、壓縮後重新開工、agent 守門都靠它；關掉＝8 個事件全部不註冊。用量提醒到門檻才出現；目前 settings.json：{'已註冊' if s['hooks']['usage_guard'] else '未註冊'}）",
                         variable=self.guard_var, command=self.update_diff).pack(anchor="w")
         self.ualert_var = tk.BooleanVar(value=f.usage_alert)
         ttk.Checkbutton(core, text="用量門檻提醒（5 小時／7 天用量到下方門檻時提醒收尾；只關這項不影響其他 hook 功能）",

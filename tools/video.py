@@ -325,6 +325,20 @@ def info_cached(src: str) -> dict:
     return info
 
 
+def _ff(cmd: list[str], limit: float) -> subprocess.CompletedProcess:
+    """跑 ffmpeg／ffprobe，一定有時限（0.74.0；PROJECT-ISSUES 6：壞檔或卡住的串流原本會一直等）。逾時當成失敗回傳，由呼叫端說明。"""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=limit)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", f"逾時（{limit:.0f} 秒內沒跑完，檔案可能壞了）")
+
+
+def _ff_limit(media: Path) -> float:
+    """整支轉檔／截圖的時限：10 分鐘＋片長 2 倍（自己定的；正常轉檔比片長快很多），讀不到片長就 1 小時。"""
+    sec = media_duration(media)
+    return 600 + sec * 2 if sec else 3600
+
+
 def media_duration(f: Path) -> float | None:
     ff = find_ffmpeg()
     if not ff:
@@ -332,8 +346,7 @@ def media_duration(f: Path) -> float | None:
     probe = Path(ff).with_name("ffprobe" + (".exe" if sys.platform == "win32" else ""))
     if not probe.exists():
         return None
-    r = subprocess.run([str(probe), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(f)],
-                       capture_output=True, text=True)
+    r = _ff([str(probe), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(f)], 60)
     try:
         return float(r.stdout.strip())
     except ValueError:
@@ -372,7 +385,9 @@ def download(src: str, kind: str) -> Path:
             # 先寫暫存檔名（保留 .m4a 讓 ffmpeg 認得格式），成功才改名成最終檔名：中途被殺不會留下半截 audio.m4a 被下次當完整檔重用（稽核 TA-18）
             part = d / "audio.part.m4a"
             try:
-                subprocess.run([ff, "-y", "-loglevel", "error", "-i", str(got), "-vn", "-c:a", "aac", "-b:a", "64k", str(part)], check=True)
+                r = _ff([ff, "-y", "-loglevel", "error", "-i", str(got), "-vn", "-c:a", "aac", "-b:a", "64k", str(part)], _ff_limit(got))
+                if r.returncode != 0:
+                    die("ffmpeg 轉音訊失敗：" + r.stderr.strip()[-300:], 3)
                 part.replace(target)
             finally:
                 part.unlink(missing_ok=True)
@@ -607,8 +622,7 @@ def _asr(src: str, model_size: str, lang: str | None) -> tuple[list[tuple[float,
     if not wav.exists():
         part = d / "audio16k.part.wav"  # 先寫暫存檔名，成功才改名（半截 wav 不會被下次當完整檔重用，稽核 TA-18）
         part.unlink(missing_ok=True)
-        r = subprocess.run([ff, "-y", "-loglevel", "error", "-i", str(audio), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(part)],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        r = _ff([ff, "-y", "-loglevel", "error", "-i", str(audio), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(part)], _ff_limit(audio))
         if r.returncode != 0:
             part.unlink(missing_ok=True)
             audio.unlink(missing_ok=True)  # 多半是下載到壞檔；刪掉讓下次重抓
@@ -769,8 +783,7 @@ def frames_at(src: str, times: list[float]) -> tuple[Path, list[tuple[str, float
     pairs = []
     for t in times:
         name = f"at_{hms(t).replace(':', '')}.jpg"
-        r = subprocess.run([ff, "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", str(media), "-frames:v", "1", "-q:v", "3", str(out / name)],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        r = _ff([ff, "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", str(media), "-frames:v", "1", "-q:v", "3", str(out / name)], 120)
         if r.returncode == 0 and (out / name).exists():
             pairs.append((name, t))
         else:
@@ -793,10 +806,13 @@ def extract_frames(src: str, mode: str, interval: float, max_frames: int) -> tup
     for f in frames.glob("*.jpg"):
         f.unlink()
     duration = info_cached(src).get("duration") or media_duration(media) or 0
+    limit = _ff_limit(media)
 
     def run(vf: str) -> list[float]:
-        r = subprocess.run([ff, "-y", "-loglevel", "info", "-i", str(media), "-vf", vf + ",showinfo", "-fps_mode", "vfr", "-q:v", "3",
-                            str(frames / "frame_%04d.jpg")], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        r = _ff([ff, "-y", "-loglevel", "info", "-i", str(media), "-vf", vf + ",showinfo", "-fps_mode", "vfr", "-q:v", "3",
+                 str(frames / "frame_%04d.jpg")], limit)
+        if r.returncode != 0:
+            warn("ffmpeg 截圖沒有完整跑完，截圖可能不齊：" + r.stderr.strip()[-200:])
         return [float(x) for x in re.findall(r"pts_time:\s*([0-9.]+)", r.stderr)]
 
     times: list[float] = []

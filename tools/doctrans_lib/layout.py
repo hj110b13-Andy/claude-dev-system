@@ -23,6 +23,7 @@ from pathlib import Path
 
 VERSION = "0.8.2"  # 2026-12-21 實測版本
 CJK = "\u3000-\u303f\u4e00-\u9fff\uff00-\uffef"
+BABELDOC_LIMIT = 7200  # 秒，自己定的：第一次要下載約 330 MB；超過就當卡住，避免無限等（0.74.0）
 TOKEN = re.compile(r"\{v\d+\}|</?style[^>]*>")
 
 
@@ -125,9 +126,13 @@ def babeldoc(pdf: Path, out: Path, table: dict[str, str]) -> tuple[Path, dict[st
         r = subprocess.run([str(babeldoc_exe()), "--openai", "--openai-model", "local", "--openai-base-url", f"http://127.0.0.1:{srv.server_port}/v1",
                             "--openai-api-key", "local", "--files", str(pdf), "--lang-out", "zh-TW", "--output", str(out), "--no-dual",
                             "--no-auto-extract-glossary", "--qps", "40", "--ignore-cache"], env={**os.environ, "PYTHONUTF8": "1"},
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=BABELDOC_LIMIT)
+    except subprocess.TimeoutExpired as e:
+        (out / "babeldoc.log").write_bytes(e.stdout or b"")
+        raise SystemExit(f"BabelDOC 跑超過 {BABELDOC_LIMIT // 60} 分鐘，已停止；見 {out / 'babeldoc.log'}，已翻好的段落不會重翻") from None
     finally:
         srv.shutdown()
+        srv.server_close()
     (out / "babeldoc.log").write_bytes(r.stdout or b"")
     hit = sorted(out.glob("*.mono.pdf"), key=lambda p: p.stat().st_mtime)
     if r.returncode or not hit:
@@ -166,7 +171,10 @@ def _load(p: Path) -> dict:
 
 
 def _save(p: Path, d: dict) -> None:
-    p.write_text(json.dumps(d, ensure_ascii=False, indent=0), encoding="utf-8")
+    """先寫暫存檔再換上（0.74.0）：dict.json 是可續跑的成果，寫到一半被中斷不可弄壞它。"""
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=0), encoding="utf-8")
+    os.replace(tmp, p)
 
 
 def translate(work: Path, segs: dict[str, str], title: str, ref: str, ask, rounds: int = 4) -> list[str]:
@@ -458,10 +466,11 @@ def run(pdf: Path, root: Path, out: Path | None = None) -> int:
     if cand:
         print(f"[版面] 翻圖表標籤 {len(cand)} 個", flush=True)
         got = ask(LABEL_PROMPT.format(title=title, js=json.dumps(cand, ensure_ascii=False)), "figure")  # 短標籤用額度多的輕量模型，不等高等模型
-        if not got:
-            print("[版面] 圖表標籤還沒翻（額度用完），稍後重跑")
+        try:
+            o = _json(got or "")
+        except (ValueError, AttributeError):  # 沒回應，或回的不是 JSON（0.74.0：原本直接丟錯中斷）
+            print("[版面] 圖表標籤還沒翻好（額度用完或模型回的格式不對），稍後重跑同一個指令會接著做")
             return 3
-        o = _json(got)
         labels.update({t: o[t] if isinstance(o.get(t), str) and numbers(t) <= numbers(o[t]) else t for t in cand})
         _save(work / "labels.json", labels)
     out = out or root / f"{pdf.stem}_繁中_原版面.pdf"

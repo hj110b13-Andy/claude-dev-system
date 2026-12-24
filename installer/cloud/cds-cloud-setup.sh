@@ -28,7 +28,13 @@ mkdir -p "$CH"
 # Ubuntu 24.04 的系統 Python 標成 externally-managed（PEP 668），不設這個 pip 會拒裝；雲端是用完即丟的 VM
 export PIP_BREAK_SYSTEM_PACKAGES=1
 export PATH="$HOME/.local/bin:$PATH"
-say() { echo "[cds-cloud $(date -u +%H:%M:%S)] $*" | tee -a "$LOG"; }
+[ -f "$LOG" ] && [ "$(wc -c <"$LOG")" -gt 500000 ] && tail -c 100000 "$LOG" >"$LOG.part" && mv "$LOG.part" "$LOG"  # 0.74.0：紀錄檔不無限長大
+MODE="${1:-install}"
+say() {  # 全部寫進紀錄檔；start 是 SessionStart hook，印出來的字會進對話（耗 token），只印更新與失敗（0.74.0）
+  local l; l="[cds-cloud $(date -u +%H:%M:%S)] $*"
+  echo "$l" >>"$LOG"
+  case "$MODE:$*" in start:❌*|start:更新*|start:*沒裝上*|start:*結束碼\ [1-9]*) echo "$l";; start:*) ;; *) echo "$l";; esac
+}
 
 fetch_src() {  # 取公開 repo 到 $SRC：有 git 用 git，沒有就抓 tarball
   if command -v git >/dev/null 2>&1; then
@@ -77,15 +83,19 @@ register_start() {  # 把本腳本留在 ~/.claude，並在 settings.json 加 Se
 import json, os, sys
 p, cmd, sl = sys.argv[1:]
 s = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
+def save():  # 0.74.0：先寫暫存檔再換上，寫到一半被砍不會留下壞掉的 settings.json
+    with open(p + ".part", "w", encoding="utf-8") as f:
+        json.dump(s, f, ensure_ascii=False, indent=2)
+    os.replace(p + ".part", p)
 # 雲端沒有登入憑證、hook 讀不到用量 → 狀態列轉接把 Claude Code 給的 rate_limits 寫進 state/usage.json（已有狀態列就不動）
 if "statusLine" not in s:
     s["statusLine"] = {"type": "command", "command": sl}
-    json.dump(s, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    save()
     print("已註冊狀態列用量轉接")
 ss = s.setdefault("hooks", {}).setdefault("SessionStart", [])
 if not any(h.get("command") == cmd for m in ss for h in m.get("hooks", [])):
     ss.append({"matcher": "startup", "hooks": [{"type": "command", "command": cmd, "timeout": 300}]})
-    json.dump(s, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    save()
     print("已註冊開工 hook")
 EOF
 }
@@ -102,7 +112,10 @@ d = json.load(open(dst, encoding="utf-8")) if os.path.exists(dst) else {}
 for k in ("keys", "keyMode"):
     if k in r:
         d[k] = r[k]
-json.dump(d, open(dst, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+fd = os.open(dst + ".part", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # 有金鑰：只有自己能讀；寫完才換上（0.74.0）
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    json.dump(d, f, ensure_ascii=False, indent=2)
+os.replace(dst + ".part", dst)
 EOF
     then say "金鑰已從 secrets 合併"; else say "secrets 的 local.json 讀不懂，略過"; fi
   else
@@ -113,7 +126,7 @@ EOF
   # 電腦的 dispatch-config.json（用量門檻、派工表、各功能設定）：放在 secrets 的同一個資料夾，雲端照抄，和電腦相同
   if gh api -H "Accept: application/vnd.github.raw" "repos/hj110b13-Andy/secrets/contents/claude-dev-system/dispatch-config.json" >"$t" 2>/dev/null \
      && "$PY" -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$t" 2>/dev/null; then
-    cmp -s "$t" "$CH/claude-dev-system/config/dispatch-config.json" || { cp "$t" "$CH/claude-dev-system/config/dispatch-config.json"; say "已套用電腦的 dispatch-config.json"; }
+    cmp -s "$t" "$CH/claude-dev-system/config/dispatch-config.json" || { cp "$t" "$CH/claude-dev-system/config/dispatch-config.json.part" && mv "$CH/claude-dev-system/config/dispatch-config.json.part" "$CH/claude-dev-system/config/dispatch-config.json"; say "已套用電腦的 dispatch-config.json"; }
   fi
   rm -f "$t"
 }

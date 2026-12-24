@@ -9,7 +9,7 @@
 repo（來源）                          使用者的 ~/.claude（安裝結果）
 ├─ rules/core.md ───────────────────▶ CLAUDE.md 的標記區塊（每次請求都載入）
 ├─ rules/*.md、tools/、config/ ─────▶ claude-dev-system/{rules,tools,config}/
-├─ hooks/usage_guard.py ────────────▶ claude-dev-system/hooks/ ＋ settings.json 的 7 個 hook 條目
+├─ hooks/usage_guard.py ────────────▶ claude-dev-system/hooks/ ＋ settings.json 的 8 個 hook 條目
 ├─ skills/cds-*/ ───────────────────▶ skills/cds-*/（Claude Code 原生 skill 位置）
 └─ installer/（安裝器＋設定視窗）      claude-dev-system/manifest.json（安裝紀錄）、config/local.json（本機偏好與金鑰）
                                        state/（hook 與工具的執行期狀態）、backups/（settings.json 與 CLAUDE.md 的備份）
@@ -19,7 +19,7 @@ repo（來源）                          使用者的 ~/.claude（安裝結果�
 |---|---|---|---|
 | 安裝器 | `installer/install.py`、`installer/cds/*.py` | 使用者或 Claude 在終端機 | install／update／uninstall／verify／status／web／video／selftest |
 | 設定視窗 | `installer/gui.py`（tkinter 視窗層）、`installer/cds/gui_model.py`（可測的邏輯）、`installer/cds/appdir.py`（下載更新、換 exe） | 使用者；可打包成 exe（`installer/build_exe.py`，GitHub Actions 在推 tag 時建） | 同一批安裝器命令的圖形介面＋自我更新 |
-| hook | `hooks/usage_guard.py` | Claude Code 在 7 個事件自動呼叫 | 用量守門、查證／建議守門、專案自動化、壓縮後重新開工、agent 開工補充與交報告守門、工具後提醒 |
+| hook | `hooks/usage_guard.py` | Claude Code 在 8 個事件自動呼叫 | 用量守門、查證／建議守門、專案自動化、壓縮後重新開工、agent 開工補充與交報告守門、工具後提醒 |
 | 工具 | `tools/*.py` | Claude 依規則呼叫；hook 也會載入其中三支 | 記憶體閘門、殘留程序、磁碟清理、專案盤點、依賴圖、文件比對、agent 稽核、影片 |
 
 規則與 skill 是「給模型看的文字」，本身不執行；真正自動執行的只有 hook。

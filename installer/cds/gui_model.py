@@ -949,7 +949,7 @@ def diff(state: dict, form: Form) -> list[Change]:
     elif parse_ver(state["repo_version"]) != parse_ver(state["version"] or "0"):
         ch.append(Change("update", f"更新 {state['version']} → {state['repo_version']}"))
     if form.usage_guard != state["hooks"]["usage_guard_pref"]:
-        ch.append(Change("guard", "啟用用量守門 hook" if form.usage_guard else "關閉用量守門與整支 hook（移除 settings.json 的 7 個 hook 條目：查證守門、專案自動化等也一起停；規則仍在）"))
+        ch.append(Change("guard", "啟用用量守門 hook" if form.usage_guard else "關閉用量守門與整支 hook（移除 settings.json 的 8 個 hook 條目：查證守門、專案自動化等也一起停；規則仍在）"))
     if form.usage_alert != state["hooks"].get("usage_alert_pref", True):
         ch.append(Change("usage_alert", "啟用用量門檻提醒（到門檻注入收尾提醒）" if form.usage_alert else "關閉用量門檻提醒（hook 其他功能照常）"))
     if form.source_guard != state["hooks"].get("source_guard_pref", True):
