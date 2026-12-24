@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import html
 import json
 import os
 import re
@@ -536,7 +537,10 @@ def choose_caption(manual, auto, prefer: list[str], spoken: str | None = None, a
 
 def _caption_choice(info: dict, prefer: list[str]) -> tuple[str, str] | None:
     """yt-dlp 路：用 choose_caption 從 info.json 的字幕清單挑；回 (語言碼, 'manual'|'auto') 或 None（有說明會 warn）。"""
-    choice, note = choose_caption(info.get("subtitles") or [], info.get("automatic_captions") or [], prefer, info.get("language"), have("faster_whisper"))
+    auto = info.get("automatic_captions") or []
+    # 影片語言沒標時，看 yt-dlp 標成「-orig」的原文軌：清單裡一百多種都是自動翻譯，不看的話英文影片會拿到中文機器翻譯
+    spoken = info.get("language") or next((c[:-len("-orig")] for c in auto if c.endswith("-orig")), None)
+    choice, note = choose_caption(info.get("subtitles") or [], auto, prefer, spoken, have("faster_whisper"))
     if note:
         warn(note)
     return choice
@@ -567,34 +571,58 @@ def _lang_match(a: str | None, b: str | None) -> bool:
     return bool(a and b) and a.lower()[:2] == b.lower()[:2]
 
 
+_VTT_TIME = re.compile(r"(\d+:\d+:\d+\.\d+|\d+:\d+\.\d+)\s*-->\s*(\d+:\d+:\d+\.\d+|\d+:\d+\.\d+)")
+
+
+def _vtt_cues(text: str) -> list[tuple[float, float, list[str]]]:
+    """WebVTT 逐格：(開始, 結束, 顯示的各行)。只有真正的空行才結束一格——YouTube 自動字幕在格內放只有一個空白的行。"""
+    cues: list[tuple[float, float, list[str]]] = []
+    cur = None
+    for raw in text.splitlines():
+        m = _VTT_TIME.search(raw)
+        if m:
+            cur = (parse_time(m.group(1)), parse_time(m.group(2)), [])
+            cues.append(cur)
+        elif raw == "":
+            cur = None
+        elif cur is not None:
+            ln = " ".join(html.unescape(re.sub(r"<[^>]+>", "", raw)).split())
+            if ln:
+                cur[2].append(ln)
+    return cues
+
+
 def _vtt_parse(text: str) -> list[tuple[float, float, str]]:
+    """字幕檔 → (開始, 結束, 新出現的字)。YouTube 自動字幕是兩行滾動：每格上面那行重複上一格，下面才是新的，
+    所以比對「上一格的最後幾行＝這一格的開頭幾行」去掉；只看緊接著的格，隔一段時間又講同一句要留著。"""
     out: list[tuple[float, float, str]] = []
-    last = None
-    for block in re.split(r"\n\s*\n", text):
-        m = re.search(r"(\d+:\d+:\d+\.\d+|\d+:\d+\.\d+)\s*-->\s*(\d+:\d+:\d+\.\d+|\d+:\d+\.\d+)", block)
-        if not m:
+    shown: list[str] = []
+    shown_end = -1.0
+    for s, e, lines in _vtt_cues(text):
+        if not lines:
             continue
-        body = block[m.end():].strip()
-        body = re.sub(r"<[^>]+>", "", body)
-        body = re.sub(r"\s+", " ", body).strip()
-        if not body or body == last:
+        fresh = lines
+        if s <= shown_end + 0.05:
+            k = next((n for n in range(min(len(shown), len(lines)), 0, -1) if shown[-n:] == lines[:n]), 0)
+            fresh = lines[k:]
+        touching, overlap = s <= shown_end + 0.05, s < shown_end
+        shown, shown_end = lines, e
+        t = " ".join(fresh)
+        if not t:
             continue
-        last = body
-        out.append((parse_time(m.group(1)), parse_time(m.group(2)), body))
-    # 自動字幕是滾動式，相鄰重複行去掉
-    dedup: list[tuple[float, float, str]] = []
-    for s, e, t in out:
-        if dedup and (t in dedup[-1][2] or dedup[-1][2] in t):
-            if len(t) > len(dedup[-1][2]):
-                dedup[-1] = (dedup[-1][0], e, t)
+        # 逐字長出來的字幕（hello → hello world）：併成最後完整的那句
+        if out and touching and t.startswith(out[-1][2]) and (overlap or len(out[-1][2]) >= 8):
+            out[-1] = (out[-1][0], e, t)
             continue
-        dedup.append((s, e, t))
-    return dedup
+        out.append((s, e, t))
+    return out
 
 
 def _ytdlp_subs(src: str, lang: str, auto: bool) -> list[tuple[float, float, str]] | None:
     yt_dlp = need_ytdlp()
     d = cache_dir(src)
+    for stale in d.glob("sub.*"):  # 上次別的語言的字幕檔：這次沒抓到時不可拿它當結果
+        stale.unlink(missing_ok=True)
     opts = ydl_opts({"skip_download": True, "writesubtitles": not auto, "writeautomaticsub": auto, "subtitleslangs": [lang],
                      "subtitlesformat": "vtt/best", "outtmpl": str(d / "sub.%(ext)s")})
     try:
@@ -662,10 +690,9 @@ def _duration_without_page(vid: str) -> float | None:
     if KEYS.get("youtube"):
         try:
             items = yt_api("videos", {"part": "contentDetails", "id": vid}).get("items") or []
-            m = re.fullmatch(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", items[0]["contentDetails"]["duration"]) if items else None
-            if m:
-                days, hours, mins, secs = (int(x or 0) for x in m.groups())
-                return float(days * 86400 + hours * 3600 + mins * 60 + secs) or None
+            sec = iso_seconds(items[0]["contentDetails"]["duration"]) if items else None
+            if sec:
+                return float(sec)
         except SystemExit:  # yt_api 金鑰都不能用時會結束程式；這裡只是查長度，改用搜尋清單
             pass
     try:
@@ -723,10 +750,15 @@ def get_transcript(src: str, prefer: list[str], asr: bool, model_size: str, lang
     """回傳 (檔案, 來源標籤, 語言)。來源標籤：youtube_manual／youtube_auto／subs_manual／subs_auto／whisper-*。"""
     d = cache_dir(src)
     existing = sorted(d.glob("transcript.*.txt"))
-    if existing and lang_explicit and not any(p.name.lower().endswith(f".{x.lower()}.txt") for p in existing for x in prefer):
-        existing = []  # 使用者指定了語言而快取沒有那個語言：重抓
+    order = [x.lower() for x in prefer]
+
+    def lang_rank(p: Path) -> int:
+        code = p.name[:-4].rsplit(".", 1)[-1].lower()
+        return order.index(code) if code in order else len(order)
+    if lang_explicit:
+        existing = [p for p in existing if lang_rank(p) < len(order)]  # 使用者指定了語言：只看那些語言的快取，沒有就重抓
     if existing and not asr:
-        best = next((p for p in existing if "manual" in p.name), None) or next((p for p in existing if "whisper" in p.name), None) or existing[0]
+        best = min(existing, key=lambda p: (0 if "manual" in p.name else 1 if "whisper" in p.name else 2, lang_rank(p)))
         tag = best.name[len("transcript."):-4]
         return best, tag.rsplit(".", 1)[0], tag.rsplit(".", 1)[-1]
     vid = youtube_id(src) if is_url(src) else None
@@ -756,6 +788,10 @@ def _transcript_direct(src: str, vid: str | None, d: Path, prefer: list[str], as
             segs = _fetch_track(pick)
             if segs:
                 return write_transcript(d, f"youtube_{kind}.{pick.language_code}", segs), "youtube_" + kind, pick.language_code
+            segs = _ytdlp_subs(src, pick.language_code, kind == "auto")  # 清單拿得到、內容抓不到：同一軌改用 yt-dlp 抓
+            if segs:
+                return write_transcript(d, f"subs_{kind}.{pick.language_code}", segs), "subs_" + kind, pick.language_code
+            warn("字幕抓不到，改用語音辨識")
     elif is_url(src) and not asr:
         choice = _caption_choice(info, prefer)  # transcript-api 不可用時退回 yt-dlp 的字幕清單（含自動翻譯軌）
         if choice:
@@ -885,12 +921,18 @@ def yt_api(path: str, params: dict) -> dict:
     die(f"YouTube Data API 每把金鑰都不能用（{last}；配額太平洋時間午夜重置）；改用免金鑰的 search／info", 3)
 
 
+def iso_seconds(s: str) -> int | None:
+    """YouTube 的 ISO 8601 長度（PT1H2M5S；24 小時以上是 P1DT…）→ 秒；不是這個格式回 None。"""
+    m = re.fullmatch(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", s or "")
+    if not m or not any(m.groups()):
+        return None
+    days, h, mi, se = (int(x or 0) for x in m.groups())
+    return days * 86400 + h * 3600 + mi * 60 + se
+
+
 def iso_duration(s: str) -> str:
-    m = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", s or "")
-    if not m:
-        return s or "?"
-    h, mi, se = (int(x or 0) for x in m.groups())
-    return hms(h * 3600 + mi * 60 + se)
+    sec = iso_seconds(s)
+    return hms(sec) if sec is not None else (s or "?")
 
 
 # ---------- Gemini ----------
@@ -1336,6 +1378,8 @@ def main(argv=None) -> int:
     bad = _arg_error(a)
     if bad:
         die(bad, 2)
+    if getattr(a, "src", None) and not is_url(a.src) and youtube_id(a.src):
+        a.src = canonical(a.src)  # 只給影片 ID（search 印出的第一欄）也能用
     if a.cmd not in ("clean", "setup"):
         auto_clean()
     return a.fn(a)
