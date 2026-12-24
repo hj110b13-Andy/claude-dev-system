@@ -1381,7 +1381,7 @@ class App:
     def do_selftest(self):
         msg = ("會用全新的無頭 Claude Code 對話重跑 11 道題（停車場 TDX、PowerShell 編碼、影片逐字稿、即時數值 API、"
                "程式庫文件、影片數據與截圖、國外空品、影片動作 Gemini、Chrome 開頁、新專案自動立規矩、有交接紀錄時仍立規矩），比對它實際用了哪些工具。"
-               + chr(10) * 2 + "通常 20～40 分鐘（每題上限 9 分鐘，最壞約 80 分鐘）、用掉約九場短對話的用量；Chrome 題需要瀏覽器開著。"
+               + chr(10) * 2 + "通常 20～40 分鐘（每題上限 9 分鐘，最壞約 80 分鐘）、用掉約 11 場短對話的用量；Chrome 題需要瀏覽器開著。"
                + chr(10) + "注意：測試中 Claude 會自己執行指令、寫檔、讀網頁，沒有人逐步確認；它只在一個空的暫存資料夾工作，但讀到的網頁內容是不受信任的。結果會逐題印在下方紀錄。繼續？")
         ans = messagebox.askyesnocancel("自我測試", msg + chr(10) * 2 + "是＝只跑快測 3 題（PowerShell 編碼、即時數值 API、影片逐字稿，約 10 分鐘）　否＝全部 11 題　取消＝不跑")
         if ans is None:
@@ -1574,7 +1574,7 @@ class App:
         ttk.Button(w, text="還原選取的備份", command=restore).pack(pady=4)
 
     def do_uninstall(self):
-        if not messagebox.askyesno("解除安裝", "只移除這套工具加進去的東西：\n• settings.json 裡本工具的 hook 條目與 env\n• CLAUDE.md 的標記區塊\n• 它註冊的 MCP\n• 規則／工具檔與 4 個 skill\n\n"
+        if not messagebox.askyesno("解除安裝", "只移除這套工具加進去的東西：\n• settings.json 裡本工具的 hook 條目與 env\n• CLAUDE.md 的標記區塊\n• 它註冊的 MCP\n• 規則／工具檔與本工具的 skill\n\n"
                                             "不會移除：pip 裝的 yt-dlp／faster-whisper、ffmpeg、PowerShell 7、Chrome 擴充、Python、Claude Code、金鑰檔 local.json、state/usage.json、這個設定程式本身。會順便刪 state/selftest-reports。\n\n確定？"):
             return
 
