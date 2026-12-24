@@ -111,4 +111,4 @@ selfupdate_exe.py ─▶ appdir
 
 - **四個大檔**（>800 行）：`hooks/usage_guard.py`、`installer/cds/gui_model.py`、`tools/video.py`、`installer/gui.py`。hook 與工具各自要能「單檔被複製到別處就能跑」，所以沒有拆成套件；2026-11-12 健檢決定不做大規模拆檔（見 `PROJECT-AUDIT-REPORT.md`）。
 - **hook 與工具之間用動態載入共用程式**，而不是共用套件——同樣為了單檔可獨立執行。代價是跨檔介面只能靠測試守住。
-- **平台**：只在 Windows 11 實機驗證；macOS／Linux 的路徑邏輯有寫但沒有實機跑過（`config/compat.json`）。
+- **平台**：Windows 11 實機與雲端 Ubuntu 24.04 驗證過；macOS、一般 Linux 桌機沒有實機跑過（`config/compat.json`）。
