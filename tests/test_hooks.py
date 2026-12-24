@@ -1093,6 +1093,23 @@ class AnswerCheck(unittest.TestCase):
         self.assertEqual(self.run_file(short, "你建議怎麼做？", extra=["--excerpt"]), 1)
         self.assertIn("--excerpt", ug.CHECK_CMD, "hook 提示要用摘錄模式")
 
+    def test_own_draft_and_files_do_not_count_as_seen(self):
+        # 0.74.0：草稿從標準輸入給、或寫成檔案時，裡面的網址是 Claude 自己寫的，不算打開過
+        tp = self.tmp / "own.jsonl"
+        use = lambda i, name, **inp: {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": name, "input": inp}]}}  # noqa: E731
+        res = lambda i, text: {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i, "content": text}]}}  # noqa: E731
+        rows = [use("a", "Bash", command="python3 gate.py draft - <<'EOF'\nhttps://m1.site.tw/a\nEOF"), res("a", "沒打開過 https://m1.site.tw/a"),
+                use("b", "Write", file_path="d.md", content="https://m2.site.tw/b"), res("b", "ok"),
+                use("c", "Bash", command="python3 websearch.py fetch https://m3.site.tw/c"), res("c", "內文 https://m4.site.tw/d")]
+        tp.write_text(chr(10).join(json.dumps(r) for r in rows), encoding="utf-8")
+        old = self.ac.WS_DIR
+        self.ac.WS_DIR = str(self.tmp / "ws")
+        try:
+            seen = self.ac.seen_text(str(tp))
+        finally:
+            self.ac.WS_DIR = old
+        self.assertEqual([f"m{i}" in seen for i in (1, 2, 3, 4)], [False, False, True, True])
+
     def test_source_links_must_have_been_seen_this_session(self):
         # 0.35.0：參考 GroundCheck——來源連結要這場對話真的搜到或打開過；Claude 自己寫過的不算
         tp = self.tmp / "t.jsonl"

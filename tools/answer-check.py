@@ -72,9 +72,19 @@ def find_transcript(cwd: str | None = None) -> str | None:
     return max(files, key=os.path.getmtime) if files else None
 
 
+# 0.74.0：草稿本身就在這次工具呼叫的參數裡（標準輸入、Write 草稿檔），退回訊息也會印出沒看過的網址；
+# 這些都是 Claude 自己寫的，不能拿來證明網址真的打開過（12/24 實測：編出來的網址照樣「通過」）。
+OWN_CMD = re.compile(r"answer-check\.py|\bgate\.py[\"']?\s+draft\b")
+OWN_TOOLS = {"Write", "Edit", "NotebookEdit", "MultiEdit"}
+
+
+def _own_words(block: dict) -> bool:
+    return block.get("name") in OWN_TOOLS or bool(OWN_CMD.search(str((block.get("input") or {}).get("command") or "")))
+
+
 def seen_text(transcript: str, now: float | None = None) -> str:
     """這場對話裡「外面來的」文字：工具結果、工具參數、使用者訊息，加上近期 websearch.py 存檔。不含 Claude 自己寫的文字。"""
-    parts = []
+    parts, own = [], set()
     with open(transcript, encoding="utf-8", errors="replace") as f:
         for line in f:
             if '"tool_result"' not in line and '"tool_use"' not in line and '"type":"user"' not in line and '"type": "user"' not in line:
@@ -85,10 +95,16 @@ def seen_text(transcript: str, now: float | None = None) -> str:
                 continue
             content = (d.get("message") or {}).get("content")
             if d.get("type") == "user":
+                if isinstance(content, list):
+                    content = [b for b in content if not (isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") in own)]
                 parts.append(json.dumps(content, ensure_ascii=False))  # 使用者訊息與工具結果都在 user 列
             elif d.get("type") == "assistant" and isinstance(content, list):
-                parts.extend(json.dumps(b.get("input"), ensure_ascii=False) for b in content
-                             if isinstance(b, dict) and b.get("type") == "tool_use")
+                for b in content:
+                    if isinstance(b, dict) and b.get("type") == "tool_use":
+                        if _own_words(b):
+                            own.add(b.get("id"))
+                        else:
+                            parts.append(json.dumps(b.get("input"), ensure_ascii=False))
     now = time.time() if now is None else now
     try:
         for fn in os.listdir(WS_DIR):

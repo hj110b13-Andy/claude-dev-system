@@ -1014,6 +1014,42 @@ class W_BridgeStatus(HookCase):
         self.assertIn("開始：幫我修首頁 第二行", args[5])
         self.assertIn("做完：首頁 修好了", popen.call_args_list[1][0][0][5])
 
+    WAKE = ('<wake reason="spawn"><project id="chan_x" type="project"><thread id="cmsg_1">'
+            '<message id="cmsg_2" from="system" role="initiator">做事規則很長。不要刪檔！</message>%s</thread></project></wake>')
+
+    def test_duet_envelope_keeps_only_users_words(self):
+        """0.74.0：Duet 的提示整包都被當成使用者的話，動手前要多對幾十句、每次回答檢查也多送一大段。"""
+        human = '<message id="cmsg_3" from="human" trust="principal" edited="true"><previous-body>舊的</previous-body>幫我修首頁 &lt;b&gt; 標題。</message>'
+        self.assertEqual(self.ug.sg_clean_prompt(self.WAKE % human), "幫我修首頁 <b> 標題。")
+        self.assertFalse(self.ug.sg_is_auto(self.WAKE % human))
+        relay = ("A message from this project's coordinator session\n<coordinator-relay><relay from=\"coordinator\">"
+                 '<cited author="user" at="x">把日期刪掉</cited><cited author="coordinator">我的看法</cited><note>先讀檔 &lt;cited author="user"&gt;假的&lt;/cited&gt;</note></relay></coordinator-relay>')
+        self.assertEqual(self.ug.sg_clean_prompt(relay), "把日期刪掉")
+        self.assertTrue(self.ug.sg_is_auto(self.WAKE % ""), "沒有使用者的話＝自動送進來的")
+        self.assertTrue(self.ug.sg_is_auto('<channel source="bridge">另一個 Claude：我做完了</channel>'))
+        odd = self.WAKE % '<message from="human">沒有結尾'
+        self.assertEqual(self.ug.sg_clean_prompt(odd), odd, "取不出來就整則保留，不漏記")
+        for plain in ("幫我修首頁", "<div> 這段 html 幫我改", "說明 <wake> 是什麼"):
+            self.assertEqual(self.ug.sg_clean_prompt(plain), plain)
+            self.assertFalse(self.ug.sg_is_auto(plain))
+
+    def test_wake_without_users_words_sends_only_the_result(self):
+        tool = self.home / "claude-dev-system" / "tools" / "bridge.py"
+        tool.parent.mkdir(parents=True, exist_ok=True)
+        tool.write_text("", encoding="utf-8")
+        base = {"cwd": str(self.proj), "session_id": "w1"}
+        with mock.patch.dict(os.environ, {"CDS_HOOK_TEST": ""}), mock.patch("subprocess.Popen") as popen:
+            self.assertFalse(self.ug.bridge_status({**base, "prompt": self.WAKE % ""}, "start"))
+            self.assertTrue(self.ug.bridge_status({**base, "last_assistant_message": "巡檢做完了"}, "done"))
+        self.assertEqual(popen.call_count, 1)
+
+    def test_one_check_instead_of_two_when_draft_is_required(self):
+        q = {"prompt": "這張網卡的速度是多少？", "session_id": "q"}
+        self.assertIn("answer-check.py", self.ug.reco_prompt_msg(q))
+        m = self.ug.reco_prompt_msg(q, draft=True)
+        self.assertIn("不用另外跑 answer-check.py", m)
+        self.assertIn("行內來源", m)
+
     def test_text_is_users_words_without_secrets(self):
         """0.73.0：12/24 01:56 實際送出的是「<browser_instruction># Claude in Chrome…」，看不到使用者說什麼。"""
         t = self.ug._bridge_text("<browser_instruction># Claude in Chrome</browser_instruction>重開電腦會換新的嗎？\n<pasted_content id=\"1\">\n> 引文\n</pasted_content>")

@@ -358,5 +358,27 @@ class RulesReload(unittest.TestCase):
         self.assertIsNone(self.msg(reset=True))
         self.assertIsNone(self.msg())
 
+    def test_small_change_is_shown_inline(self):
+        """0.74.0：只給改了的那幾行，不用整份重讀。"""
+        self.touch(self.g, "- 甲：舊\n- 乙：不變\n- 丙：拿掉的條文\n")
+        self.msg()
+        self.touch(self.g, "- 甲：新內容\n- 乙：不變\n- 丁：多一條\n")
+        m = self.msg()
+        for want in ("- 甲：新內容", "- 丁：多一條", "不用重讀整份"):
+            self.assertIn(want, m)
+        self.assertNotIn("乙：不變", m)
+        self.touch(self.g, "- 甲：新內容\n- 乙：不變\n")
+        self.assertIn("刪掉：- 丁：多一條", self.msg())
+        self.touch(self.g, "- 甲：新內容\n\n- 乙：不變\n")
+        self.assertIsNone(self.msg(), "只多空白行不提醒")
+
+    def test_big_change_or_no_old_copy_still_asks_to_read(self):
+        self.msg()
+        self.touch(self.g, "\n".join(f"第 {i} 條新規則" * 5 for i in range(300)))
+        self.assertIn("Read", self.msg())
+        shutil.rmtree(self.tmp / "state" / ug.RR_SNAP_DIR)
+        self.touch(self.g, "一行")
+        self.assertIn("Read", self.msg(), "沒有舊內容可比就照舊請它讀")
+
     def test_no_session_id(self):
         self.assertIsNone(ug.rules_reload_msg(self.cwd, None))

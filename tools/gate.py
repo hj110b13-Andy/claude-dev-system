@@ -9,9 +9,11 @@
 ①使用者每說一句話，hook（UserPromptSubmit）就逐句記下來。還有句子沒對到做法之前，改檔、長時間工作、發布都會被擋（PreToolUse）。
   使用者中途又補充 → 又有新句子 → 要補確認才能繼續。清單外的檔案也擋。
   gate.py begin                       看還有哪些句子沒確認
-  gate.py quick --do "做法" --files a.py,src/   小事：一個做法涵蓋全部未確認的句子
+  gate.py quick --do "做法" --files a.py,src/   小事：一個做法涵蓋全部未確認的句子。和改檔放在同一則訊息一起送（quick 在前）：
+                                      沒過的話改檔自動被擋，過了就直接改好，不用多等一次
   gate.py confirm plan.json           多件事、長時間工作、照原文（論文／規格）做：逐條寫，格式見 `gate.py format`
   gate.py sentences 檔 --from 起 --to 訖        把依據的原文逐句編號（confirm 時一句都不能漏）
+  gate.py draft - <<'EOF' … EOF       送出前先檢查草稿（也可以給檔名）；問數字或建議的題目連格式與來源一起查
   gate.py status／off／on
 ②MessageDisplay 扣住整則回答 → Sonnet 對照使用者原話與工具紀錄 → 沒過就不顯示，Stop 退回重寫。
   VS Code 會先逐字顯示原文，所以另外裝一支啟動小程式（官方設定 claudeCode.claudeProcessWrapper）把逐字串流關掉：gate.py vscode-setup／vscode-remove
@@ -125,6 +127,7 @@ def record_prompt(sid: str, prompt: str) -> None:
     st = load(sid)
     st["n"] += 1
     st["rejects"] = 0
+    st["hidden"] = None  # 上一輪最後一則留下的不帶到新的一輪
     st["words"] += [{"id": f"{st['n']}.{i}", "t": s[:600], "ok": False} for i, s in enumerate(split_words(prompt)[:120], 1)]
     st["words"] = st["words"][-400:]
     save(sid, st)
@@ -201,6 +204,20 @@ def _segments(cmd: str, ps: bool = False) -> list[str]:
     return [x for x in parts if x and not GATE_CALL.match(x)]
 
 
+def _after_confirm(cmd: str, ps: bool = False) -> bool:
+    """`gate.py quick … && git commit … && git push`：確認沒過，後面就不會跑，所以整行放行（省一次來回）。
+    只認全部用 && 串起來的；有 ; | 換行或背景 & 時，後面不管確認過沒過都會跑，照樣擋。"""
+    line = _outside_quotes(cmd, ps).replace("\\\n", " ").strip()
+    if re.search(r"[;|\n()`]|(?<![&>])&(?![&>])", line):
+        return False
+    for x in (p.strip() for p in line.split("&&")):
+        if GATE_CALL.match(x) and re.search(r"\bgate\.py\s+(?:quick|confirm)\b", x):
+            return True
+        if MUTATE.search(x):
+            return False
+    return False
+
+
 def pretool(payload: dict) -> str | None:
     """回要擋的原因；None＝放行。agent 的工具不擋（主對話派工前已確認）。"""
     if payload.get("agent_id") or not enabled("confirm"):
@@ -215,9 +232,10 @@ def pretool(payload: dict) -> str | None:
         if not path or is_exempt(path):
             return None
     else:
-        segs = _segments(str(inp.get("command") or ""), tool == "PowerShell")
+        cmd, ps = str(inp.get("command") or ""), tool == "PowerShell"
+        segs = _segments(cmd, ps)
         long = any(HEAVY.search(x) and not LOOK.match(x) for x in segs)
-        if not long and not any(MUTATE.search(x) for x in segs):
+        if not long and (not any(MUTATE.search(x) for x in segs) or _after_confirm(cmd, ps)):
             return None
         path = ""
     left, c = pending(st), st.get("confirm") or {}
@@ -225,7 +243,8 @@ def pretool(payload: dict) -> str | None:
     if left:
         return ("【動手前確認（hook）】使用者還有 " + str(len(left)) + " 句話沒對到做法，確認完才能動手：\n"
                 + "\n".join(f"  [{w['id']}] {w['t'][:120]}" for w in left[:25]) + ("\n  …" if len(left) > 25 else "")
-                + f"\n小事：`{me} quick --do \"具體做法\" --files 要改的檔或資料夾`；多件事、長時間或照原文做：`{me} format` 看格式後 `confirm`。"
+                + f"\n小事：`{me} quick --do \"具體做法\" --files 要改的檔或資料夾`，和剛才要做的動作放在同一則訊息一起重送（quick 在前；沒過會自動擋，不用先等結果）；"
+                  f"多件事、長時間或照原文做：`{me} format` 看格式後 `confirm`。"
                   "逐句看使用者的原話有沒有漏；使用者說過的就照做，不要再問；做不到的先去查、去試，不可以自己打折。")
     if path and c.get("files") and not in_scope(path, c["files"], payload.get("cwd") or ""):
         return (f"【動手前確認（hook）】{path} 不在這次確認過要改的範圍（{'、'.join(c['files'][:8])}）。"
@@ -656,10 +675,14 @@ EVIDENCE_NOISE = ("【回答先檢查（hook）】", "【背景任務巡檢（ho
                   "【專案健康檢查（hook）】", "【記進交接（hook）】")
 
 
+DRAFT_CALL = re.compile(r"\bgate\.py[\"']?\s+draft\b")
+
+
 def tool_evidence(transcript: str, limit: int = 14000) -> str:
     """從對話紀錄檔尾往前收工具呼叫與結果，最近的優先；裝不下就標明較舊的已省略。
     14000 字：2026-12-22 用 30 則真實回答比較，和 26000 字抓到的問題相同，費用與秒數較少。"""
     out: list[str] = []
+    seen: set[str] = set()
     size = 0
     try:
         with open(transcript, "rb") as f:
@@ -703,8 +726,13 @@ def tool_evidence(transcript: str, limit: int = 14000) -> str:
                 continue
             if size + len(s) > limit:
                 return "〔較舊的已省略〕\n" + "\n".join(reversed(out))
+            size += len(s)  # 照原長度算：涵蓋的工具呼叫和以前一樣多
+            if b.get("type") == "tool_use" and DRAFT_CALL.search(str((b.get("input") or {}).get("command") or "")):
+                s = "▶ Bash: gate.py draft（送出前檢查草稿，草稿內容不是依據，略）"
+            elif len(s) > 200 and s in seen:  # 0.74.0：完全相同的內容（同一個檔重讀、同一個指令重跑）只送最近那份
+                s = s[:60] + " …〔和下面較新的一筆完全相同，略〕"
+            seen.add(s)
             out.append(s)
-            size += len(s)
     return "\n".join(reversed(out))
 
 
@@ -760,9 +788,15 @@ def display(payload: dict) -> dict | None:
     v = check_reply(sid, payload.get("transcript_path") or "", text)
     if v.get("skipped"):
         return {"displayContent": "⚠ 這則回答沒有經過檢查（檢查用的模型叫不到，原因記在 ~/.claude/state/gate/gate.log）\n\n" + text}
-    if v["ok"] or not held(sid):  # 0.66.1：畫面扣不住（邊產生邊顯示）時清空只會讓已看到的字消失，留原文、由 Stop 要一段「更正：」
-        return {"displayContent": text}  # 使用者 12/22：「為什麼你傳過的字我vs code都看不到?出現一下就消失了」
+    if v["ok"]:
+        return {"displayContent": text}
     st = load(sid)
+    if not held(sid):  # 0.66.1：畫面扣不住（邊產生邊顯示）時清空只會讓已看到的字消失，留原文、由 Stop 要一段「更正：」
+        # 使用者 12/22：「為什麼你傳過的字我vs code都看不到?出現一下就消失了」
+        # 0.74.0：過程說明沒通過也要記下來給 after_tool 用。0.66.1 起在這裡就結束，檢查照樣花（每則約 1.5 萬 token），結果卻沒人收到
+        st["hidden"] = {"k": _key(text), "problems": v["problems"]}
+        save(sid, st)
+        return {"displayContent": text}
     if st["rejects"] >= MAX_REJECT:
         return {"displayContent": "⚠ 這則回答改了 " + str(MAX_REJECT) + " 次仍有沒通過檢查的地方："
                 + "；".join(f"「{str(p.get('quote'))[:60]}」{p.get('why')}" for p in v["problems"][:4]) + "\n\n" + text}
@@ -816,10 +850,10 @@ def held(sid: str) -> bool:
     return bool(st["held"])
 
 
-DRAFT_TIP_SHORT = "【回答先檢查（hook）】有結論、數字、「完成／都／只剩」就先寫草稿跑 `gate.py draft <檔>`，通過才送（更正也一樣）。"
+DRAFT_TIP_SHORT = "【回答先檢查（hook）】有結論、數字、「完成／都／只剩」就先把草稿用 `gate.py draft - <<'EOF'` 檢查，通過才送（更正也一樣）。"
 DRAFT_TIP = ("【回答先檢查（hook）】這場對話的畫面邊產生邊顯示，送出後才檢查只能再補「更正」。回覆裡有結論、數字、"
-             "「完成／都／只剩／沒問題」這類說法時：先把整則草稿寫到暫存檔，跑 `py -3 ~/.claude/claude-dev-system/tools/gate.py draft <檔>`"
-             "（雲端用 python3），沒通過就改到通過，再把草稿一字不差送出（送出後的檢查直接沿用這次結果，不再花一次）。只有過程說明、問句時不用。")
+             "「完成／都／只剩／沒問題」這類說法時：先用一次 Bash 呼叫把整則草稿交給 `py -3 ~/.claude/claude-dev-system/tools/gate.py draft - <<'EOF'`"
+             "（換行貼草稿，再換行 EOF；雲端用 python3；不用先寫檔），沒通過就改到通過，再把草稿一字不差送出（送出後的檢查直接沿用這次結果，不再花一次）。只有過程說明、問句時不用。")
 
 
 def draft_tip(payload: dict) -> str | None:
@@ -852,9 +886,38 @@ def tip_reset(payload: dict) -> None:
     return None
 
 
+def _format_issues(text: str, transcript: str | None) -> list[str]:
+    """0.74.0：使用者這題在問數字／事實或建議時，連 answer-check.py 的格式與來源一起查（同一份規則），不用再分兩次跑。工具壞了不擋。"""
+    if not transcript or not os.path.isfile(transcript):
+        return []
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("cds_answer_check", Path(__file__).resolve().parent / "answer-check.py")
+        ac = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ac)
+        ug = ac.load_guard()
+        prompt = ug.sg_last_human(transcript)
+        if not prompt or not (ug.sg_asks_fact(prompt) or ug.sg_asks_reco(prompt)):
+            return []
+        return ac.check(text, prompt, ug, seen=ac.seen_text(transcript))
+    except Exception as e:  # noqa: BLE001
+        log(f"格式檢查失敗 {type(e).__name__}: {e}")
+        return []
+
+
 def draft_check(sid: str, path: str) -> int:
-    """gate.py draft <檔>：送出前先用同一套回答檢查判草稿；通過的判定以內容為鍵存起來，送出後 display／stop 直接沿用。"""
-    text = Path(path).read_text(encoding="utf-8")
+    """gate.py draft <檔 或 ->：送出前先用同一套回答檢查判草稿；通過的判定以內容為鍵存起來，送出後 display／stop 直接沿用。
+    0.74.0：`-`＝從標準輸入讀，一次呼叫做完（原本先寫檔再跑，多一次請求，整段對話重讀一次）。"""
+    text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+    if not text.strip():
+        print("草稿是空的")
+        return 2
+    issues = _format_issues(text, _transcript(sid))
+    if issues:  # 格式先過再問模型：草稿還會改，先問等於白花一次
+        print("要改（改草稿後重跑）：")
+        for i in issues:
+            print("- " + i)
+        return 1
     v = check_reply(sid, _transcript(sid) or "", text, draft=True)
     if v.get("skipped"):
         print("檢查用的模型叫不到，這份草稿沒檢查（原因在 ~/.claude/state/gate/gate.log）；照實在回覆裡標明哪些還沒查證")
@@ -885,6 +948,9 @@ def stop(payload: dict) -> dict | None:
     v = check_reply(sid, payload.get("transcript_path") or "", text)
     st = load(sid)
     if v["ok"] or st["rejects"] >= MAX_REJECT:
+        if st.get("hidden"):
+            st["hidden"] = None
+            save(sid, st)
         return None
     st["rejects"] += 1
     st["verdicts"].pop(_key(text), None)  # 0.74.0：退回之後做完再送同一段話，要重新判，不可沿用退回的結果
@@ -1132,7 +1198,7 @@ def _transcript(sid: str) -> str | None:
 
 
 def main(argv=None) -> int:
-    for s in (sys.stdout, sys.stderr):
+    for s in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1149,7 +1215,7 @@ def main(argv=None) -> int:
         sys.exit(0 if refresh_usage() else 1)
     if a.cmd == "draft":
         if not a.file:
-            ap.error("draft 要給草稿檔")
+            ap.error("draft 要給草稿檔，或用 - 從標準輸入讀")
         return draft_check(sid, a.file)
     if a.cmd == "format":
         print(FORMAT)

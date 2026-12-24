@@ -31,13 +31,16 @@ class GateCommands(test_gate.Base):
 
     def test_other_commands_on_a_gate_line_are_still_checked(self):
         for c in ("git push", "git add tools/gate.py && git push", "python3 - <<'E' && git push\nx\nE", "git -c user.name=x push", "git -C /a push",
-                  "python3 ~/.claude/claude-dev-system/tools/gate.py quick --do x && git push", "git checkout -- .", "git restore a.py", "git clean -fd",
+                  *(f"python3 ~/.claude/claude-dev-system/tools/gate.py quick --do x{r}" for r in ("; git push", " | cat && git push", " && ls & git push", " || git push", "\ngit push")),
+                  "git push && python3 tools/gate.py quick --do x", "git checkout -- .", "git restore a.py", "git clean -fd",
                   "echo \"it's\" && git push && echo 'a'", "grep epoch train.py && python train.py"):
             self.assertTrue(self.blocked(c), c)
 
     def test_text_and_lookups_pass(self):
         for c in ("cat <<-E > f\n\tgit push\n\tE\nls", "git log --oneline | grep push", "git tag -l", "git checkout main", "grep lr train.py | head", "git diff train.py",
-                  "python3 ~/.claude/claude-dev-system/tools/gate.py quick --do 'git push'", "py -3 \"C:/x/tools/gate.py\" status", "grep '<<<' a.txt"):
+                  "python3 ~/.claude/claude-dev-system/tools/gate.py quick --do 'git push'",
+                  "cd /a && python3 tools/gate.py quick --do x \\\n --files a 2>&1 && git add a && git push",  # 確認沒過，後面不會跑
+                  "py -3 \"C:/x/tools/gate.py\" status", "grep '<<<' a.txt"):
             self.assertFalse(self.blocked(c), c)
 
     def test_powershell_backslash_is_not_an_escape(self):
@@ -150,6 +153,18 @@ class HookFixes(test_hooks_audit.HookCase):
             self.assertEqual(self.ug._bridge_text(t), t)
         for t, secret in (("密碼是 abcd1234", "abcd1234"), ("Bearer abcdefghijklmnop", "abcdefghijklmnop"), ("用 sk-abcdefghijklmnopqrstuv 這把", "sk-abcdef")):
             self.assertNotIn(secret, self.ug._bridge_text(t))
+
+    def test_own_bridge_message_is_not_news(self):
+        now = 1_800_000_000
+        rows = [{"id": now * 1000 - i, "from": f"d{i}", "kind": "msg", "text": f"第 {i} 則"} for i in (1, 2)]
+        st = Path(self.ug.STATE_DIR)
+        (st / "bridge-said").mkdir(parents=True, exist_ok=True)
+        (st / "bridge-said" / str(rows[0]["id"])).write_text("77", encoding="utf-8")
+        (st / "bridge-recent.json").write_text(json.dumps({"rows": rows}), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"CLAUDE_PID": "77"}):
+            m = self.ug.bridge_peers_msg({"session_id": "s"}, now)
+        self.assertNotIn("第 1 則", m)
+        self.assertIn("第 2 則", m)
 
     def test_bridge_wakeup_is_not_the_user(self):
         self.assertTrue(self.ug.sg_is_auto('<channel source="plugin:bridge:bridge" from="duet" id="1">做事</channel>'))

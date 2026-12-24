@@ -325,6 +325,85 @@ class Reply(Base):
         self.assertIn("較舊的已省略", gate.tool_evidence(str(t), 20))
 
 
+class Savings(Base):
+    """0.74.0：省 token 但檢查不能少（使用者 12/24：「解決token消耗變快的問題，也要確保新增的每項功能或工具都要保有原本的品質與功能」）。"""
+
+    def bash(self, cmd):
+        return self.tool("Bash", command=cmd)
+
+    def test_quick_and_edit_in_one_message(self):
+        gate.record_prompt("s", "改標題")
+        self.assertIn("同一則訊息", self.tool(file_path=str(self.d / "a.py")))
+
+    def test_gate_command_does_not_cover_the_rest_of_the_line(self):
+        gate.record_prompt("s", "改標題")
+        g = "python3 ~/.claude/claude-dev-system/tools/gate.py "
+        for ok in (g + "begin", g + "quick --do 改標題 --files a.py", g + "quick --do 改標題 --files a.py && git commit -am x", g + "draft - <<'EOF'\n做完 git push\nEOF"):
+            self.assertIsNone(self.bash(ok), ok)
+        for bad in (g + "status; git push", "git push && " + g + "quick --do x && ls", g + "quick --do x && ls; git push", g + "status && git push",
+                    g + "confirm p.json && python3 train.py --epochs 90"):
+            self.assertIsNotNone(self.bash(bad), bad)
+
+    def test_draft_from_stdin(self):
+        import io
+        with mock.patch.object(sys, "stdin", io.StringIO(Reply.TEXT)):
+            self.assertEqual(gate.draft_check("s", "-"), 0)
+        n = self.asked.call_count
+        self.assertEqual(gate.display({"session_id": "s", "transcript_path": "", "message_id": "m", "delta": Reply.TEXT, "final": True})["displayContent"], Reply.TEXT)
+        self.assertEqual(self.asked.call_count, n, "送出後沿用草稿的判定")
+        with mock.patch.object(sys, "stdin", io.StringIO(" \n")):
+            self.assertEqual(gate.draft_check("s", "-"), 2)
+
+    def test_draft_also_checks_format_and_sources(self):
+        """問數字的題目：沒來源、來源沒打開過，都在問模型之前退回；草稿自己寫的網址不算打開過。"""
+        import io
+        draft = "這張網卡的速度是 2.5 Gbps（[來源](https://nope.maker-site.tw/spec)），2024 年開始賣，規格都確認完成，沒有問題。" + "補充說明。" * 50
+        t = self.d / "t.jsonl"
+        rows = [{"type": "user", "message": {"content": "這張網卡的速度是多少？"}},
+                {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "d1", "name": "Bash", "input": {"command": "python3 gate.py draft - <<'EOF'\n" + draft + "\nEOF"}}]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "d1", "content": "沒打開過：https://nope.maker-site.tw/spec"}]}}]
+        opened = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "f1", "content": "https://nope.maker-site.tw/spec 2.5 Gbps"}]}}
+
+        def run():
+            t.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+            with mock.patch.object(gate, "_transcript", return_value=str(t)), mock.patch.object(sys, "stdin", io.StringIO(draft)):
+                return gate.draft_check("s", "-")
+        self.assertEqual(run(), 1)
+        self.asked.assert_not_called()
+        rows.append(opened)
+        self.assertEqual(run(), 0)
+        self.asked.assert_called_once()
+        rows[0]["message"]["content"] = "把標題改掉"  # 不是問數字、建議：不查格式，照舊只問模型
+        rows.pop()
+        self.assertEqual(run(), 0)
+
+    def test_streaming_progress_problem_reaches_claude(self):
+        """0.66.1 起邊產生邊顯示的對話裡，過程說明的檢查結果沒人收到，等於白花。"""
+        self.model(BAD)
+        with mock.patch.object(gate, "_streams_live", return_value=True):
+            gate.display({"session_id": "s", "transcript_path": "", "message_id": "m", "delta": Reply.TEXT, "final": True})
+            self.assertIn("沒查過", gate.after_tool({"session_id": "s"}))
+            self.assertIsNone(gate.after_tool({"session_id": "s"}))
+            gate.display({"session_id": "s", "transcript_path": "", "message_id": "m2", "delta": Reply.TEXT + "二", "final": True})
+        gate.record_prompt("s", "好")
+        self.assertIsNone(gate.after_tool({"session_id": "s"}), "不帶到新的一輪")
+
+    def test_evidence_drops_only_repeats(self):
+        big = "設定內容" * 200
+        rows = [{"message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "pytest"}}]}},
+                {"message": {"content": [{"type": "tool_result", "content": "837 passed"}]}}]
+        rows += [{"message": {"content": [{"type": "tool_result", "content": big}]}}] * 3
+        rows += [{"message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "python3 gate.py draft - <<'EOF'\n草稿說全部都好\nEOF"}}]}}]
+        t = self.d / "t.jsonl"
+        t.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in rows), encoding="utf-8")
+        e = gate.tool_evidence(str(t))
+        self.assertIn("837 passed", e)
+        self.assertEqual(e.count(big), 1, "最近那份完整保留")
+        self.assertEqual(e.count("完全相同，略"), 2)
+        self.assertNotIn("草稿說全部都好", e, "自己的草稿不能當依據")
+        self.assertIn("較舊的已省略", gate.tool_evidence(str(t), 2000), "涵蓋範圍照原長度算")
+
+
 class VSCode(Base):
     def test_only_our_key_changes_and_removal_restores(self):
         for t in ('{\n  // 註解 {x}\n  "a": 1\n}\n', '{\r\n    "a": "b",\r\n    "c": [1]\r\n}', '// 開頭 {x}\n{\n "a": 1\n}\n'):

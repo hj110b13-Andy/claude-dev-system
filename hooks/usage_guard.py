@@ -913,6 +913,59 @@ def _rules_digest(p):
     return hashlib.sha256(b).hexdigest()[:16]
 
 
+RR_SNAP_DIR = "rules-snap"  # state/rules-snap/<內容指紋>.txt：各版規則檔的內容，拿來算出這次改了哪幾行
+RR_DIFF_MAX = 6000  # 自己定的：改動超過這麼多字就照舊請 Claude 讀整份（hook 輸出上限 10,000 字）
+
+
+def _rr_text(p):
+    with open(p, "rb") as f:
+        b = f.read()
+    return re.sub(rb"claude-dev-system:(begin|end) v[0-9.]+", rb"claude-dev-system:\1", b).decode("utf-8", "replace")
+
+
+def _rr_snap_save(paths, now):
+    """把目前內容存一份（同內容只存一份）；超過 RR_KEEP_SEC 沒再用到的刪掉。"""
+    d = os.path.join(os.path.dirname(RR_STATE), RR_SNAP_DIR)
+    os.makedirs(d, exist_ok=True)
+    for p in paths:
+        try:
+            f = os.path.join(d, _rules_digest(p) + ".txt")
+            if os.path.exists(f):
+                os.utime(f, (now, now))
+            else:
+                tmp = f"{f}.{os.getpid()}.tmp"
+                with open(tmp, "x", encoding="utf-8", newline="") as h:
+                    h.write(_rr_text(p))
+                os.replace(tmp, f)
+        except OSError:
+            pass
+    for n in os.listdir(d):
+        try:
+            if now - os.path.getmtime(os.path.join(d, n)) > RR_KEEP_SEC:
+                os.remove(os.path.join(d, n))
+        except OSError:
+            pass
+
+
+def _rr_diff(old_digest, p):
+    """這個檔改了哪幾行（新增／改過的列新內容，刪掉的列開頭）。沒有舊內容可比回 None。"""
+    import difflib
+    try:
+        with open(os.path.join(os.path.dirname(RR_STATE), RR_SNAP_DIR, str(old_digest) + ".txt"), encoding="utf-8", newline="") as f:
+            old = f.read().splitlines()
+        new = _rr_text(p).splitlines()
+    except OSError:
+        return None
+    out = []
+    for op, a, b, c, d in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        out += [("改成：" if op == "replace" else "新增：") + x for x in new[c:d] if x.strip()]
+        if op == "delete" or (op == "replace" and b - a > d - c):
+            out += ["刪掉：" + x[:80] + ("…" if len(x) > 80 else "") for x in old[a:b] if x.strip()]
+    return out
+
+
 def rules_reload_msg(cwd, session_id, reset=False, now=None):
     """這場對話開始（或上次壓縮／接續）之後被改過的規則檔 → 提醒一句；第一則提示與 reset 時只記錄基準、不提醒。"""
     if not session_id:
@@ -932,8 +985,24 @@ def rules_reload_msg(cwd, session_id, reset=False, now=None):
             files.update(snap)
             st[session_id] = {"t": now, "files": files}
             _save_json_state(RR_STATE, st, prune=lambda d: _drop_old(d, now))
+            _rr_snap_save(shown.values(), now)
         if not changed:
             return None
+        # 0.74.0：直接給改了哪幾行。原本叫 Claude 重讀整份規則，每改一次、每場開著的對話就多一次請求，整份規則又留一份在對話裡（0.54 之後 core.md 改了 9 次）
+        parts = []
+        for p in sorted(changed):
+            old = (rec.get("files") or {}).get(p) if rec else None
+            d = _rr_diff(old, shown.get(p, p)) if isinstance(old, str) else None
+            if d is None:
+                parts = None
+                break
+            if d:
+                parts.append(f"`{shown.get(p, p)}`\n" + "\n".join(d))
+        if parts == []:
+            return None  # 只有空白行不同
+        if parts and len("\n".join(parts)) <= RR_DIFF_MAX:
+            return ("【規則已更新（hook）】這場對話開始之後，規則檔改了下面這幾行，其他都沒變（不用重讀整份）；從現在起以這裡的新內容為準，和前面載入的舊版衝突時照新版：\n"
+                    + "\n".join(parts))
         names = "、".join(f"`{shown.get(p, p)}`" for p in sorted(changed))
         return ("【規則已更新（hook）】這場對話開始之後，下列規則檔被修改過：" + names + "。對話開頭載入的是舊版（Claude Code 只在開始時讀一次）；"
                 "請先用 Read 讀這些檔的最新內容，之後以新版為準（舊版內容仍在 context 裡，兩者衝突時照新版）。")
@@ -1056,6 +1125,15 @@ BRIDGE_PEER_HOURS, BRIDGE_PEER_MAX, BRIDGE_PEER_CHARS = 12, 8, 300  # 自己定�
 BRIDGE_LINE = re.compile(r"^(.{1,80}?#\w{1,4}) (開始|做完)：(.*)$", re.S)
 
 
+def _bridge_mine(mid):
+    """0.74.0：這則是不是這場對話自己用 bridge.py say 送的（bridge.py 記下送出的 Claude 程序）；自己的話不用再帶進來。"""
+    try:
+        with open(os.path.join(STATE_DIR, "bridge-said", str(int(mid))), encoding="utf-8") as f:
+            return f.read().strip() == (os.environ.get("CLAUDE_PID") or "?")
+    except (OSError, ValueError):
+        return False
+
+
 def bridge_peers_msg(payload, now=None):
     """0.73.0：使用者傳訊息時，把其他 Claude（電腦其他對話、雲端、Duet）上次之後的新動態帶進來，每場對話只留最新一筆。
     使用者 12/24：「應該要讓 bridge-home當你與duet還有雲端之間的橋樑，讓彼此隨時都知道現在其他claude在幹嘛才對吧」。"""
@@ -1090,6 +1168,8 @@ def bridge_peers_msg(payload, now=None):
                     continue
                 key, what = f"{m.get('from')} {g.group(1)}", ("正在做：" if g.group(2) == "開始" else "做完：") + g.group(3)
             else:
+                if _bridge_mine(m["id"]):
+                    continue
                 key, what = f"{m.get('from')} 訊息", str(m.get("text") or "")
             latest[key] = (m["id"], what)
         if rows:
@@ -1125,6 +1205,9 @@ def bridge_status(payload, phase):
         p = _bridge_text(payload.get("prompt"))
         if "<task-notification>" in str(payload.get("prompt") or "") and (not p or p.startswith("<task-notification>")):
             _bridge_turn(sid, True)  # 0.73.1：背景工作做完的回合不送「開始」，但結論要送（原本漏送，Duet 不知道做完沒）
+            return False
+        if SG_ENVELOPE.match(p):  # 0.74.0：Duet 被排程或其他 Claude 叫醒（沒有使用者原話）：不送信封內容，結論照送
+            _bridge_turn(sid, True)
             return False
         if not p or re.match(r"<(task-notification|system-reminder|command-|local-command|channel)", p):  # 系統自動送進來的提示不算「開始做」
             _bridge_turn(sid, False)  # 上一輪被中斷留下的記號也清掉
@@ -2020,7 +2103,31 @@ def sg_clean_prompt(prompt):
     """去掉系統夾帶在使用者訊息裡的區塊（Chrome 說明、system-reminder 等），只留使用者自己打的字。"""
     if not prompt:
         return prompt
-    return SG_INJECTED.sub("", prompt).strip()
+    text = SG_INJECTED.sub("", prompt).strip()
+    human = sg_envelope_words(text)
+    return "\n".join(human) if human else text
+
+
+# 0.74.0：Duet 的提示包在 <wake>／<coordinator-relay> 裡（專案名、執行緒、其他 Claude 的說明都在同一則），原本整包被當成使用者的話逐句記下，
+# 動手前確認要多對幾十句、回答檢查每次多送一大段。只取伺服器標成使用者的那幾段。
+SG_ENVELOPE = re.compile(r"<(?:wake|coordinator-relay|cross-session-message)[\s>]|A message from this project.s coordinator session")
+SG_HUMAN_MSG = re.compile(r"<message\b(?=[^>]*\bfrom=[\"']human[\"'])[^>]*>(.*?)</message>|<cited\b(?=[^>]*\bauthor=[\"']user[\"'])[^>]*>(.*?)</cited>", re.S)
+
+
+def sg_envelope_words(text):
+    """Duet 信封裡使用者親自說的話。不是信封回 None；是信封但沒有使用者的話回 []；有標使用者卻取不出內容回 None（照舊整則處理，寧可多記不漏記）。"""
+    if not SG_ENVELOPE.match(text or ""):
+        return None
+    import html
+    out = []
+    for m in SG_HUMAN_MSG.finditer(text):
+        body = re.sub(r"<(previous-body|system-note)\b[^>]*>.*?</\1>", "", m.group(1) or m.group(2) or "", flags=re.S)
+        body = html.unescape(re.sub(r"</?[a-z][\w-]*(?:\s[^<>]*)?/?>", "", body)).strip()  # 信封自己的標籤；使用者打的 < > 伺服器已轉義
+        if body and body not in out:
+            out.append(body)
+    if not out and re.search(r"\bfrom=[\"']human[\"']|<cited\b[^>]*\bauthor=[\"']user[\"']", text):
+        return None
+    return out
 
 
 def sg_asks_reco(prompt):
@@ -2078,6 +2185,9 @@ def sg_is_auto(prompt, crons=None):
         return False
     head = prompt.lstrip()[:400]
     if any(m in head for m in SG_AUTO_MARK) or SG_BRIDGE_CHANNEL.match(head):
+        return True
+    text = SG_INJECTED.sub("", prompt).lstrip()
+    if SG_BRIDGE_CHANNEL.match(text) or sg_envelope_words(text) == []:  # 0.74.0：其他 Claude 送來的共用訊息、沒有使用者原話的 Duet 信封
         return True
     for c in crons or []:
         cp = str((c or {}).get("prompt") or "").strip()
@@ -2190,7 +2300,7 @@ def sg_asks_fact(prompt):
     return bool(prompt) and bool(SG_ASK_FACT.search(sg_clean_prompt(prompt)))
 
 
-def reco_prompt_msg(payload, st=None, now=None):
+def reco_prompt_msg(payload, st=None, now=None, draft=False):
     """UserPromptSubmit：使用者在問數字／事實或問建議時，要求回答先寫成草稿、跑 answer-check.py 通過才送出（0.34.0；0.34.1 收窄）。
     每題都提醒（0.33.0 的 20 分鐘節流拿掉：後面的題目沒提醒就會跳過檢查）。st、now 保留給呼叫端，不再使用。"""
     prompt = sg_clean_prompt(payload.get("prompt") or "")
@@ -2202,6 +2312,9 @@ def reco_prompt_msg(payload, st=None, now=None):
     if not reco and not sg_asks_fact(prompt):
         return None
     what = "數字旁附行內來源、每項建議標〔已查證〕／〔未查證〕" if reco else "年份或帶單位的數字旁附行內來源（不是事實宣稱就末尾加〔不含待查證事實〕）"
+    if draft:  # 0.74.0：這場對話本來就要先檢查草稿（畫面扣不住）→ 兩種檢查一次跑完，少兩次請求
+        return ("【送出前檢查（hook）】這題的回答若會寫到年份、數字" + ("或建議、做法" if reco else "") + "：`gate.py draft` 檢查草稿時"
+                "會一起查格式與每個來源連結這場對話是否真的打開過（" + what + "）；不用另外跑 answer-check.py。")
     return ("【送出前檢查（hook）】這題的回答若會寫到年份、數字" + ("或建議、做法" if reco else "") + "：先用一次 Bash 呼叫把回答裡的關鍵句（不用整份草稿）交給檢查工具 `"
             + CHECK_CMD + "`（會查格式，也會查每個來源連結這場對話是否真的打開過），照它列的改到通過，才送出正式回答，這些句子照通過的原文寫（" + what + "）。"
             "回答只送一次，送出後不補段。純聊天、沒有數字的短回答不用跑。")
@@ -2978,6 +3091,7 @@ def main():
             s["relay_renew_alerted_at"] = now
             msgs.append(f"【用量中繼權杖（hook）】讀用量的主機權杖 {s['relay_renew_by']} 到期（剩 {max(0, int(left))} 天）。請使用者在電腦重跑 "
                         "`claude setup-token`，再照 oracle-cloud-claude-vm PROGRESS 的指令傳到主機，並更新金鑰總表與 secrets。")
+    dt = None
     if event == "UserPromptSubmit":
         _gate_deadline(15)
         dt = _gate("draft_tip", payload)  # 0.67.0：畫面扣不住的對話，提醒送出前先檢查草稿
@@ -3013,7 +3127,7 @@ def main():
         sid = payload.get("session_id")
         extra = [proc_msg(hook_cwd, sid, st, now)]
         if event == "UserPromptSubmit":
-            extra += [deferred_msg(hook_cwd, sid, st, now), temp_msg(hook_cwd, st, now), deferred_feedback_msg(payload, st, now), reco_prompt_msg(payload, st, now)]
+            extra += [deferred_msg(hook_cwd, sid, st, now), temp_msg(hook_cwd, st, now), deferred_feedback_msg(payload, st, now), reco_prompt_msg(payload, st, now, draft=bool(dt))]
         if json.dumps(st, sort_keys=True) != before:  # 沒變就不寫檔
             _pa_save(st)
         msgs.extend(m for m in extra if m)
