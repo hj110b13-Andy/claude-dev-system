@@ -117,5 +117,17 @@
     "$說明": "0.16.0 磁碟清理提醒：Claude 對話暫存（<TEMP>/claude）超過 claudeTempWarnGB 時，開工 hook 每 remindDays 天最多提醒一次可跑 tools/cleanup.py；只提醒不刪。",
     "claudeTempWarnGB": 2,
     "remindDays": 7
+  },
+  "bridgeSwap": {
+    "$說明": "0.75.0 bridge-home 自動換新對話（tools/bridge_home.py run 看守）：對話 ≥ contextK 千 token、交接寫好（ready）、閒置 idleMinutes 分鐘、沒在等工具／背景工作／Andy 回答時，關掉舊的、開新的讀 HANDOFF.md 接手；失敗接回舊的。enabled=false 或環境變數 CDS_BRIDGE_SWAP=0 關掉。",
+    "enabled": true,
+    "contextK": 150,
+    "minGrowthK": 50,
+    "idleMinutes": 5,
+    "minHoursBetween": 6,
+    "maxPerDay": 3,
+    "failBackoffHours": 24,
+    "maxUsagePct": 90,
+    "verifySeconds": 180
   }
 }

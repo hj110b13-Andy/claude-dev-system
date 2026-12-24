@@ -4,7 +4,7 @@
 - UserPromptSubmit：用量守門、專案自動化、全域系統對照、專案健康檢查、殘留程序、延後工作、磁碟清理、看板逾時、送出前檢查（0.33.0／0.34.0）、上一則回覆檢查（0.34.0）。
 - PostToolUse：用量守門（每 alertRepeat 秒最多一次）、殘留程序、工具後提醒（改到安裝副本、背景任務巡檢、波及範圍、共用工作目錄）、
   agent 裡的語言提醒、看板逾時。
-- Stop（0.11.8 起）：巡檢排程校正（patrol_sync）＋驗證守門（verify_guard，0.28.0，失敗退回）＋查證守門／建議守門（source_guard）與 grep 守門
+- Stop（0.11.8 起）：巡檢排程校正（patrol_sync）＋驗證守門（verify_guard，0.28.0，失敗退回）＋bridge-home 交接（bridge_handoff，0.75.0，退回一次）＋查證守門／建議守門（source_guard）與 grep 守門
   （0.34.0 起只記下、不退回，使用者下一則訊息時注入【上一則回覆檢查（hook）】），不查用量。
 - SessionStart（0.12.0 起）：壓縮／接續後重新開工（compact_msg，含健康檢查、專案自動化、建議開新對話）；agent 自己的壓縮不注入。
 - SubagentStart（0.21.0 起）：派工補充（subagent_brief）。
@@ -15,7 +15,7 @@
   （【動手前確認（hook）】）；MessageDisplay 扣住整則回答、檢查過才顯示，Stop 退回重寫（【回答檢查（hook）】）。
 會注入的標籤：【用量守門（自動）】【專案自動化（hook）】【全域系統對照（hook）】【專案健康檢查（hook）】【殘留程序（hook）】【延後工作（hook）】
 【磁碟清理（hook）】【看板逾時提醒（自動）】【改到安裝副本（hook）】【背景任務巡檢（hook）】【波及範圍（hook）】【共用工作目錄（hook）】
-【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】【送出前檢查（hook）】【搜尋工具（hook）】【上一則回覆檢查（hook）】【動手前確認（hook）】【回答檢查（hook）】【回答先檢查（hook）】【用量中繼權杖（hook）】【語言設定已變更（hook）】【記進交接（hook）】【其他 Claude 現況（hook）】。
+【語言（hook）】【規則已更新（hook）】【驗證守門（hook）】【查證守門（hook）】【建議守門（hook）】【壓縮後重新開工（hook）】【建議開新對話（hook）】【派工補充（hook）】【報告守門（hook）】【送出前檢查（hook）】【搜尋工具（hook）】【上一則回覆檢查（hook）】【動手前確認（hook）】【回答檢查（hook）】【回答先檢查（hook）】【用量中繼權杖（hook）】【語言設定已變更（hook）】【記進交接（hook）】【其他 Claude 現況（hook）】【交接後換新對話（hook）】。
 狀態檔都在 <CLAUDE_HOME>/state，JSON 狀態一律經 _atomic_write_json／_save_json_state 寫（鎖＋合併＋原子替換，健檢 HK-01／HK-02）。
 
 用量守門：
@@ -1229,6 +1229,18 @@ def bridge_status(payload, phase):
     except Exception as e:  # noqa: BLE001
         _hook_debug("bridge_status", {"error": repr(e)[:200]})
         return False
+
+
+def bridge_handoff(payload):
+    """0.75.0 Stop：只在 bridge-home（看守 tools/bridge_home.py 開的 claude 帶 CDS_BRIDGE_HOME=1）。對話超過 bridgeSwap.contextK、
+    交接還沒寫好時退回一次，請它更新 HANDOFF.md 並跑 ready；換新對話由看守在閒置後自己做。使用者 12/24：「要，重置後再做」。"""
+    if os.environ.get("CDS_BRIDGE_HOME") != "1":
+        return None
+    try:
+        return _tool_mod("bridge_home").handoff_reason(payload)
+    except Exception as e:  # noqa: BLE001
+        _hook_debug("bridge_handoff", {"error": repr(e)[:300]})
+        return None
 
 
 def cloud_autoupdate(now=None):
@@ -3021,6 +3033,10 @@ def main():
             _emit(out, event)
             return
         bridge_status(payload, "done")  # 0.73.0：移到檢查之後，被退回的回答不送出去
+        why = bridge_handoff(payload)  # 0.75.0：bridge-home 太長時先請它寫交接，背景程式再換新對話
+        if why:
+            _emit({"decision": "block", "reason": why}, event)
+            return
         out = grep_guard(payload) or source_guard(payload)
         if out:  # 0.34.0：格式類只記下，下一則訊息再提醒，不在原回答下面多補一段
             defer_feedback(payload, out)

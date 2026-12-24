@@ -458,3 +458,6 @@
   - 測試限制：`tests/test_bridge.py` 的重連測試用本機假中繼，沒有在真的睡眠、開機情況下測。
   - 待驗證（電腦）：①更新到 0.74.0 後 `claude plugin update bridge@cds-local`、重啟 bridge-home，下次重開機看外掛有沒有自己接上；②開著 VS Code 對話時更新，再跑 `gate.py vscode-setup`，不可出現「寫不進去」；③`CDS_WINDOW_TEST=1` 跑 `py -3 -m unittest tests.test_gui_window`；④真的 YouTube 自動字幕有沒有重複；⑤更新後實際 token 用量有沒有降。
   - 待驗證（雲端）：新開的雲端對話有沒有帶入【其他 Claude 現況（hook）】。
+- 2026-12-24 0.75.0（claude-dev-system 頻道的雲端 Claude；Andy：「先手動換一次」→「要，重置後再做」）：bridge-home 自動換新對話，`tools/bridge_home.py`（run 看守／ready／status）＋ Stop hook【交接後換新對話（hook）】＋ dispatch-config `bridgeSwap`。只交 patch（/mnt/project-files/cds-auto-swap/），沒推 main、沒發版、沒動電腦。
+  - 決定：換由看守程式做，不靠其他對話傳話；交接由 bridge-home 自己寫（hook 請它寫）；訊息不漏靠換之前記下收訊外掛讀到哪一則、關掉舊的後改回去；啟動改用 `--resume <記下的那場>`，失敗接回舊的後重開機也不會接到失敗的那場。
+  - 待驗證（電腦）：①`taskkill /T` 會一起關掉收訊外掛；②PowerShell 查得到 `--remote-control bridge-home` 的程序；③`--resume <id>` 搭 `--remote-control` 是否沿用同一個遠端對話；④排程「Claude bridge channel」停止時看守與 claude 有沒有一起結束；⑤真的換一次：新對話讀交接、外掛只有一條連線、換的期間送的訊息有補到。
