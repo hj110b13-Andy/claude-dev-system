@@ -647,7 +647,8 @@ class App:
         self._flow_add(hcf, ttk.Label(hcf, text="專案健康檢查（0＝不檢查）："))
         for k, pre, post in (("staleFiles", "盤點後改過 >", "檔要重盤"), ("claudeMdMaxLines", "　CLAUDE.md >", "行"),
                              ("claudeMdMaxKB", "或 >", "KB 要瘦身"), ("progressMaxLines", "　交接紀錄 >", "行"),
-                             ("progressMaxKB", "或 >", "KB"), ("newSessionAfterCompactions", "　壓縮滿", "次建議開新對話")):
+                             ("progressMaxKB", "或 >", "KB"), ("newSessionAfterCompactions", "　壓縮滿", "次或"),
+                             ("newSessionContextK", "對話滿", "千 token 建議開新對話")):
             grp = ttk.Frame(hcf)
             ttk.Label(grp, text=pre).pack(side="left")
             self._no_wheel_change(ttk.Spinbox(grp, from_=0, to=9999, width=5, textvariable=self.pa_int_vars[k], command=self.update_diff)).pack(side="left")

@@ -60,7 +60,7 @@ selfupdate_exe.py ─▶ appdir
 
 | 事件 | 做什麼 | 輸出形式 |
 |---|---|---|
-| UserPromptSubmit | 用量守門、專案自動化判定、全域系統對照、專案健康檢查、延後工作、磁碟清理、殘留程序 | `additionalContext` |
+| UserPromptSubmit | 用量守門、專案自動化判定、全域系統對照、專案健康檢查、延後工作、磁碟清理、殘留程序、對話滿 30 萬 token 建議開新對話 | `additionalContext` |
 | PostToolUse（只掛會推進工作的工具） | 用量守門（節流）、改到安裝副本／波及範圍／共用工作目錄／背景任務巡檢提醒、殘留程序、agent 的語言提醒 | `additionalContext` |
 | Stop | 巡檢排程狀態校正；查證守門與建議守門（讀主對話紀錄最後一輪） | `decision: block`（一場只擋一次） |
 | SessionStart | 壓縮或接續後重新注入開工清單、健康檢查；壓縮滿 3 次建議開新對話 | `additionalContext` |

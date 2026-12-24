@@ -453,15 +453,16 @@ def write_mem_gate(lay: Layout, gb: float) -> None:
 # projectAutomation 的開關與數字。預設值必須與 hooks/usage_guard.py 的 _pa_config 及 config/dispatch-config.json 相同
 # （tests/test_gui_model.py 比對三處）。0.20.0 起健康檢查門檻也可在視窗改（使用者 2026-11-11：「好，補到設定視窗」）。
 PA_BOOL_KEYS = ("autoInit", "autoAudit", "autoRefactor", "alignOnUpdate", "verifySkill")
-PA_INT_KEYS = ("minSourceFiles", "staleFiles", "claudeMdMaxLines", "claudeMdMaxKB", "progressMaxLines", "progressMaxKB", "newSessionAfterCompactions")
+PA_INT_KEYS = ("minSourceFiles", "staleFiles", "claudeMdMaxLines", "claudeMdMaxKB", "progressMaxLines", "progressMaxKB", "newSessionAfterCompactions", "newSessionContextK")
 DEFAULT_PROJECT_AUTO = {"autoInit": True, "autoAudit": True, "autoRefactor": False, "alignOnUpdate": True, "verifySkill": True,
                         "minSourceFiles": 10, "staleFiles": 20, "claudeMdMaxLines": 180, "claudeMdMaxKB": 20,
-                        "progressMaxLines": 600, "progressMaxKB": 100, "newSessionAfterCompactions": 3}
+                        "progressMaxLines": 600, "progressMaxKB": 100, "newSessionAfterCompactions": 3, "newSessionContextK": 300}
 PA_LABELS = {"autoInit": "新專案自動立規矩", "autoAudit": "舊專案自動盤點", "autoRefactor": "達門檻不問直接重整",
              "alignOnUpdate": "全域升版後提示專案對照", "verifySkill": "提醒建驗證 skill",
              "minSourceFiles": "專案門檻（原始碼檔數）", "staleFiles": "盤點過期（改過檔數）", "claudeMdMaxLines": "CLAUDE.md 行數上限",
              "claudeMdMaxKB": "CLAUDE.md KB 上限", "progressMaxLines": "交接紀錄行數上限", "progressMaxKB": "交接紀錄 KB 上限",
-             "newSessionAfterCompactions": "壓縮幾次建議開新對話"}
+             "newSessionAfterCompactions": "壓縮幾次建議開新對話",
+             "newSessionContextK": "對話多長建議開新對話（千 token）"}
 PA_INT_MIN = {"minSourceFiles": 1}  # 其餘數字 0＝不檢查（hook 同規則）
 
 

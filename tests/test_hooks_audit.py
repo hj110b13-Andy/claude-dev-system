@@ -788,6 +788,64 @@ class N_MainPaths(HookCase):
                 self.assertNotIn("SECRET-TOKEN", f.read_text(encoding="utf-8", errors="replace"), str(f))
 
 
+class LongSessionAdvice(HookCase):
+    """0.74.0 使用者 12/24「我發現0.54之後token消耗得比較快」：電腦紀錄換算約四分之三是每次請求重讀整段長對話，但只有壓縮滿 3 次才建議換對話，
+    100 萬 context 幾乎等不到。改成對話滿 newSessionContextK 千 token（及其倍數）也提醒。"""
+
+    TAG = "【建議開新對話（hook）】"
+
+    def say(self, k, sid="s1", prompt="幫我改 a.py", **extra):
+        tr = self.tmp / (sid + ".jsonl")
+        row = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "好"}],
+                                                "usage": {"input_tokens": 2, "cache_read_input_tokens": k * 1000, "cache_creation_input_tokens": 500}}}
+        tr.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+        cwd = self.tmp / "proj"
+        cwd.mkdir(exist_ok=True)
+        out = self.run_main({"hook_event_name": "UserPromptSubmit", "session_id": sid, "transcript_path": str(tr), "cwd": str(cwd),
+                             "prompt": prompt, **extra})
+        return self.TAG in json.dumps(out, ensure_ascii=False)
+
+    def test_reminds_once_per_step_and_again_after_compaction(self):
+        self.assertFalse(self.say(290), "還沒到")
+        self.assertTrue(self.say(310))
+        self.assertFalse(self.say(320), "同一級只提醒一次")
+        self.assertFalse(self.say(299), "清掉一點舊結果不算變小")
+        self.assertFalse(self.say(330))
+        self.assertTrue(self.say(610), "再長一倍再提醒")
+        self.assertFalse(self.say(40), "壓縮後變小")
+        self.assertTrue(self.say(305), "壓縮後又長回來要再提醒")
+        self.assertTrue(self.say(490, sid="s2"), "每場對話分開算")
+
+    def test_size_before_a_fresh_compaction_does_not_count(self):
+        tr = self.tmp / "c.jsonl"
+        rows = [{"type": "assistant", "message": {"usage": {"input_tokens": 1, "cache_read_input_tokens": 450000}}},
+                {"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted"},
+                {"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "摘要"}}]
+        tr.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+        p = {"session_id": "c", "transcript_path": str(tr), "prompt": "繼續", "cwd": str(self.tmp)}
+        self.assertIsNone(self.ug.long_session_msg(p, {}), "剛壓縮完，450k 是壓縮前的大小")
+        rows.append({"type": "assistant", "message": {"usage": {"input_tokens": 1, "cache_read_input_tokens": 310000}}})
+        tr.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+        self.assertIn("約 31 萬", self.ug.long_session_msg(p, {}))
+
+    def test_keeps_working_and_offers_compact(self):
+        tr = self.tmp / "x.jsonl"
+        tr.write_text(json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": 1, "cache_read_input_tokens": 487000}}}), encoding="utf-8")
+        m = self.ug.long_session_msg({"session_id": "x", "transcript_path": str(tr), "prompt": "繼續", "cwd": str(self.tmp)}, {})
+        for w in ("約 49 萬 token", "先照常把使用者這則做完", "更新交接紀錄", "/compact", "不要自己停工"):
+            self.assertIn(w, m)
+
+    def test_skips_automatic_messages_and_can_be_off(self):
+        self.assertFalse(self.say(500, prompt="<task-notification>完成</task-notification>"), "系統送來的不提醒")
+        self.assertFalse(self.say(500, prompt='<channel source="bridge">hi</channel>'), "其他 Claude 的訊息不提醒")
+        self.assertTrue(self.say(500), "自動訊息沒把這一級用掉")
+        cfg = self.home / "claude-dev-system" / "config" / "dispatch-config.json"
+        d = json.loads(cfg.read_text(encoding="utf-8"))
+        d["projectAutomation"] = {"newSessionContextK": 0}
+        cfg.write_text(json.dumps(d), encoding="utf-8")
+        self.assertFalse(self.say(900, sid="s3"), "0＝關閉")
+
+
 if __name__ == "__main__":
     unittest.main()
 

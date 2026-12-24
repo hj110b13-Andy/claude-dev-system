@@ -366,7 +366,7 @@ PA_SOURCE_EXT = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".cs", ".g
                  ".ps1", ".cmd", ".bat", ".sh"}
 
 
-PA_INT_KEYS = ("minSourceFiles", "staleFiles", "claudeMdMaxLines", "claudeMdMaxKB", "progressMaxLines", "progressMaxKB", "newSessionAfterCompactions")
+PA_INT_KEYS = ("minSourceFiles", "staleFiles", "claudeMdMaxLines", "claudeMdMaxKB", "progressMaxLines", "progressMaxKB", "newSessionAfterCompactions", "newSessionContextK")
 
 
 def env_off(name):
@@ -381,7 +381,10 @@ def _pa_config(cwd):
            # 0.12.0 專案健康檢查（doc-governance 的門檻：CLAUDE.md 180 行、交接紀錄 600 行；盤點改過 >20 檔要重跑）
            # 0.13.0 交接紀錄加 KB 上限（Stock-web PROGRESS.md 510 行卻 355 KB）
            "staleFiles": 20, "claudeMdMaxLines": 180, "claudeMdMaxKB": 20, "progressMaxLines": 600, "progressMaxKB": 100,
-           "newSessionAfterCompactions": 3}
+           "newSessionAfterCompactions": 3,
+           # 0.74.0 對話太長也建議（千 token）：100 萬 context 的模型很晚才壓縮，等壓縮滿 3 次幾乎等不到。12/09～12/24 電腦紀錄換算後約四分之三的
+           # 消耗是每次請求重讀整段對話；新對話開場約 5 萬、12/23 平均 49 萬。300 是自己定的。
+           "newSessionContextK": 300}
     for path in (CONFIG, os.path.join(cwd, ".claude", "dispatch-config.json")):
         try:
             with open(path, encoding="utf-8") as f:
@@ -467,7 +470,7 @@ def _pa_load():
 # 健檢 HK-09：每場對話一個鍵的這幾類原本永不刪，project-auto.json 會無限長大。採「每類只留最近 PA_KEEP_PER_KIND 個」而不是「30 天內」：
 # compactions| 的值是單純次數（舊格式沒有時間戳），用個數修剪三類都不必改格式；更新時把鍵移到最後，所以「最近」＝最近寫過。
 # 200 是自己定的：遠多於同時進行的對話數（remind 只留 30 場），每個鍵不到 200 位元組，整類最多約 40 KB。
-PA_PRUNE_PREFIXES = ("compactions|", "procs|", "deferred|")
+PA_PRUNE_PREFIXES = ("compactions|", "ctxsize|", "procs|", "deferred|")
 PA_KEEP_PER_KIND = 200
 
 
@@ -1314,6 +1317,44 @@ def compact_msg(cwd, session_id):
                 parts.append(f"【建議開新對話（hook）】這場對話已被壓縮 {n} 次，早期內容只剩層層摘要，容易漏規則、記錯狀況。"
                              "在這則回答末尾用一句話建議使用者：先讓你更新交接紀錄（做了什麼、沒做完什麼、下一步），再開新對話接手。只建議，不要自己停工。")
         return LF_JOIN.join(parts)
+    except Exception:
+        return None
+
+
+def _compacted_since_request(path):
+    """最後一次請求之後有沒有壓縮過（主對話紀錄的 compact_boundary）。"""
+    for line in reversed(_tail_lines(path)):
+        if '"compact_boundary"' in line and '"subtype"' in line:
+            return True
+        if '"usage"' in line and '"assistant"' in line:
+            return False
+    return False
+
+
+def long_session_msg(payload, st):
+    """0.74.0 UserPromptSubmit：對話大小滿 newSessionContextK 千 token（及其倍數）時提醒一次；壓縮變小後重新算。只看使用者的話，系統與其他 Claude 送來的不算。"""
+    try:
+        sid = payload.get("session_id")
+        if not sid or payload.get("agent_id") or sg_is_auto(payload.get("prompt") or ""):
+            return None
+        lim = _pa_config(_pa_skip(payload.get("cwd")) or "")["newSessionContextK"] * 1000
+        n = _last_tokens(payload.get("transcript_path")) if lim > 0 else None
+        if not n or _compacted_since_request(payload["transcript_path"]):  # 剛壓縮完、還沒送新請求：紀錄裡最後的大小是壓縮前的
+            return None
+        k, level = "ctxsize|" + sid, n // lim
+        try:
+            old = int(st.get(k, 0))
+        except (TypeError, ValueError):
+            old = 0
+        if level < old and n > old * lim * 0.8:  # 只掉一點（清掉舊工具結果）不算變小，免得在門檻附近重複提醒
+            return None
+        if level != old:
+            _pa_touch(st, k, level)
+        if level <= old:
+            return None
+        return (f"【建議開新對話（hook）】這場對話目前約 {round(n / 10000)} 萬 token，之後每一次請求都要整段重讀。先照常把使用者這則做完。"
+                "手上的工作做到一個段落時，在回答末尾用一句話告訴使用者：可以讓你先更新交接紀錄（做了什麼、沒做完什麼、下一步），再開新對話接手；"
+                "想留在這場就輸入 `/compact`。工作還在進行中就先不提，不要自己停工。")
     except Exception:
         return None
 
@@ -3127,7 +3168,7 @@ def main():
         sid = payload.get("session_id")
         extra = [proc_msg(hook_cwd, sid, st, now)]
         if event == "UserPromptSubmit":
-            extra += [deferred_msg(hook_cwd, sid, st, now), temp_msg(hook_cwd, st, now), deferred_feedback_msg(payload, st, now), reco_prompt_msg(payload, st, now, draft=bool(dt))]
+            extra += [deferred_msg(hook_cwd, sid, st, now), temp_msg(hook_cwd, st, now), long_session_msg(payload, st), deferred_feedback_msg(payload, st, now), reco_prompt_msg(payload, st, now, draft=bool(dt))]
         if json.dumps(st, sort_keys=True) != before:  # 沒變就不寫檔
             _pa_save(st)
         msgs.extend(m for m in extra if m)
