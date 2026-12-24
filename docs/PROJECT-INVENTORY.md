@@ -1,6 +1,6 @@
-# 專案盤點（project-scan.py 產生，2026-12-24T01:40:00）
+# 專案盤點（project-scan.py 產生，2026-12-24T05:24:20）
 
-原始碼 22、測試 38、腳本 31、設定 19、文件 48、資源 0、其他 1；語言：.py 60；依賴邊 84。
+原始碼 22、測試 39、腳本 31、設定 19、文件 48、資源 0、其他 1；語言：.py 61；依賴邊 87。
 
 ## 入口與啟動方式
 - evals/fact_eval.py（有 __main__ 守衛）
@@ -25,11 +25,11 @@
 - tools/progress-diff.py（有 __main__ 守衛）
 
 ## 最大的檔（行數）
-- hooks/usage_guard.py：2992 行
-- installer/gui.py：1631 行
-- installer/cds/gui_model.py：1590 行
-- tools/video.py：1373 行
-- tools/gate.py：1061 行
+- hooks/usage_guard.py：3203 行
+- installer/gui.py：1632 行
+- installer/cds/gui_model.py：1591 行
+- tools/video.py：1389 行
+- tools/gate.py：1262 行
 - installer/cds/commands.py：914 行
 - tools/imgkit.py：865 行
 - tools/project-scan.py：677 行
@@ -48,15 +48,15 @@
 - tools/doctrans_lib/common.py：被 5 個檔引用
 - installer/cds/web.py：被 4 個檔引用
 - tests/test_installer.py：被 4 個檔引用
-- installer/cds/commands.py：被 3 個檔引用
 - installer/cds/selftest.py：被 3 個檔引用
+- installer/cds/commands.py：被 3 個檔引用
 
 ## 問題清單（門檻：單檔 > 800 行、循環依賴、≥10 個原始碼檔卻沒有測試）
-- big-file：hooks/usage_guard.py — 2992 行 > 800
-- big-file：installer/gui.py — 1631 行 > 800
-- big-file：installer/cds/gui_model.py — 1590 行 > 800
-- big-file：tools/video.py — 1373 行 > 800（腳本）
-- big-file：tools/gate.py — 1061 行 > 800（腳本）
+- big-file：hooks/usage_guard.py — 3203 行 > 800
+- big-file：installer/gui.py — 1632 行 > 800
+- big-file：installer/cds/gui_model.py — 1591 行 > 800
+- big-file：tools/video.py — 1389 行 > 800（腳本）
+- big-file：tools/gate.py — 1262 行 > 800（腳本）
 - big-file：installer/cds/commands.py — 914 行 > 800
 - big-file：tools/imgkit.py — 865 行 > 800（腳本）
 

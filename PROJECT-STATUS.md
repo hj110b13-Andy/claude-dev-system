@@ -1,4 +1,4 @@
-# 專案狀態（v0.73.1 加上 2026-12-24 的待辦修改）
+# 專案狀態（v0.74.0）
 
 這份寫「現在是什麼狀態、哪些做完、哪些有限制」。還開著的問題看 `docs/PROJECT-ISSUES.md`；架構看 `docs/ARCHITECTURE.md`；每版改了什麼看 `CHANGELOG.md`、`docs/whats-new.md`；進行中的工作看 `PROGRESS.md`；2026-11-12 健檢的逐條處理看 `PROJECT-AUDIT-REPORT.md`。
 
@@ -41,7 +41,9 @@
 - 新開的雲端對話有沒有帶入【其他 Claude 現況（hook）】（0.73.0）。
 - 設定視窗測試在 Windows 上跑一次：設 `CDS_WINDOW_TEST=1` 後執行 `python -m unittest tests.test_gui_window`（目前只在 Linux 虛擬螢幕跑過）。
 - 自動字幕去重複用真的 YouTube 影片對一次（這次的環境連不到 YouTube）。
-- 電腦開機時網路還沒通，收訊外掛會不會自己重連（2026-12-24 重開機：bridge-home 對話有接回來，外掛沒連上）。
+- 電腦開機時網路還沒通，收訊外掛 1.4.0 會不會自己接上（0.74.0 修；目前只用本機假中繼測過。12/24 重開機時舊版沒接上）。
+- 開著 VS Code 對話時更新，啟動小程式能不能換成新版（0.74.0 修）。
+- 電腦上的 token 用量有沒有降（省下的數字是雲端照劇本模擬）。
 
 ## 已知限制
 

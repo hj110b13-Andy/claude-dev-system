@@ -5,7 +5,7 @@
 - 使用者：「你再多方管道幫我找找有沒有更多能使用的API或MCP等各式工具……只要不須付費就都可以」→「重複的也可以找……在原本的不夠用時，能夠替代」→「先把不用金鑰的 grep.app、markitdown、LSP 外掛接上，然後一樣用在exe裡，也把還沒用但有查到的也都記錄下來，下次不同裝置或對話也能繼續做。」
 - 0.40.2（已發布）：Tavily 免金鑰月額度用完回 `monthly_cap_reached_bonus_eligible`，websearch 沒判成限流 → 修。
 - 0.41.0：grepapp 來源＋開發工具元件（見 CHANGELOG）。本機已實際裝好：pyright、typescript-language-server（npm）、兩個 LSP 外掛、markitdown 0.1.9、官方市集。
-- **下一步**：`docs/tool-candidates.md`「待接」表——使用者註冊 Jina／Linkup／LangSearch／Serper／Hugging Face 金鑰後逐一接進 websearch.py 當備援並實測；Jina 免金鑰的 read_url 可不等金鑰先接。
+- **下一步**：`docs/tool-candidates.md`「待接」表——使用者註冊 Jina／Linkup／LangSearch／Serper／Hugging Face 金鑰後逐一接進 websearch.py 當備援並實測；Jina 免金鑰的 read_url 已接（0.74.0）。
 
 ## 2026-11-30：0.40.0 已發布（送出前檢查只送關鍵句＋查證評測）
 
@@ -435,7 +435,7 @@
 - 2026-12-22 0.63.0（使用者「你現在還是一直重複說話…要不要改善？」「好，但最好還是直接有扣住」）：舊對話 claude.exe 由 Code.exe 直接啟動、帶 --include-partial-messages（實查兩個 12/21 開的 VS Code 對話都是），回答檢查扣不住；gate.py 每場查一次 CLAUDE_PID 參數，扣不住時退回只要求「更正：」不整則重寫。全套測試通過、Release 附件已確認、本機 update＋verify 通過。待確認：使用者開新 VS Code 對話後，該對話的 claude.exe 上層是 cds-claude.exe、不帶 --include-partial-messages（目前沒有新對話可比對）。
 - 2026-12-22 扣住實測（使用者「我現在沒辦法開新對話，有辦法改用雲端測試嗎?」並核准暫改雲端安裝副本）：①本機直接執行 cds-claude.exe（假程式印參數）：--include-partial-messages 被拿掉、其他參數含空白完整；VS Code 設定指向它。②雲端新對話：claude 未帶 --include-partial-messages，_streams_live()=False。③雲端暫把 gate.check_reply 改成含 ZZQ1 一律退回：回答產生中畫面看得到第一版「這是含 ZZQ1 的測試回答」（串流中），產生完後該則消失、只剩「第二版：退回後的重寫」→ 雲端網頁版：最後只留重寫版，但產生過程會短暫露出被退回的版本。測完已用 .bak 還原（grep ZZQ1＝0）。VS Code 新對話端到端仍待使用者開新對話時確認。
 - 2026-12-22 使用者決定：優化候選③「websearch 結果縮短」不做（「不用」）。0.65.0～0.65.1：雲端改由回答檢查的 claude -p（stream-json 的 rate_limit_event）記用量，雲端實測 usage.json 5h 59%／7d 71%（source=claude-p）。
-- 待新 VS Code 對話自己確認扣住（使用者「我開新對話時會請新對話認證」）：在新對話跑 `pwsh -c "$p=Get-CimInstance Win32_Process -Filter \"ProcessId=$env:CLAUDE_PID\"; (Get-CimInstance Win32_Process -Filter \"ProcessId=$($p.ParentProcessId)\").Name; $p.CommandLine -match '--include-partial-messages'"`，上層要是 cds-claude.exe、第二行要是 False；`py -3 -c "import sys,os;sys.path.insert(0,os.path.expanduser('~/.claude/claude-dev-system/tools'));import gate;print(gate._streams_live())"` 要是 False。
+- （2026-12-24 0.73.1 已確認扣得住：上層 cds-claude.exe、False、False）待新 VS Code 對話自己確認扣住（使用者「我開新對話時會請新對話認證」）：在新對話跑 `pwsh -c "$p=Get-CimInstance Win32_Process -Filter \"ProcessId=$env:CLAUDE_PID\"; (Get-CimInstance Win32_Process -Filter \"ProcessId=$($p.ParentProcessId)\").Name; $p.CommandLine -match '--include-partial-messages'"`，上層要是 cds-claude.exe、第二行要是 False；`py -3 -c "import sys,os;sys.path.insert(0,os.path.expanduser('~/.claude/claude-dev-system/tools'));import gate;print(gate._streams_live())"` 要是 False。
 - 2026-12-22 23:0x 0.66.0（使用者：「請想辦法讓第 4 項用量提醒在沒有 .credentials.json 的雲端也能讀到用量」）：Duet 主機有 `claude` 2.1.355、沒有 `.credentials.json`，原本只能等回答檢查剛好叫 `claude -p` 才記得到用量。改成 usage_guard 讀不到端點時自己叫 `gate.py usage`（haiku、只回 1，讀 `rate_limit_event`）：`--print` 當場等，hook 在背景跑，每個 checkTtl 最多一次；`CDS_USAGE_CLAUDE_P=0` 可關。電腦實測約 3.8 秒、0.00008 美元；Claude Code 雲端用分支實測 `--print`（5h 27%／7d 88%，usage.json 更新）與 hook 背景（14:59:20→14:59:30 更新）都成功。全套測試因記憶體不足沒跑（延後清單 #36），相關 7 個測試檔都通過。Duet 要在頻道環境 Setup script 加安裝指令才會每次自動裝。
 - 2026-12-22 23:5x 0.66.1（使用者：「為什麼你傳過的字我vs code都看不到?出現一下就消失了」）：0.63.0 只改了 Stop（扣不住時要「更正：」），MessageDisplay 沒跟著改，沒通過的回答仍被清空；改成 held=False 時照原文顯示。已發版、本機 update、verify 無 ❌。
 - 2026-12-23 01:xx 0.67.0（草稿先檢查，不用重開）、0.68.0（沒登入的雲端改問自己的主機讀用量，usageRelay 設定在使用者的 dispatch-config.json 與 secrets 副本，權杖到期前 30 天提醒）。寫 0.68.0 測試時一度覆蓋本機 dispatch-config.json，已從 secrets 備份還原並加上 usageRelay；test_gate 的 Base 改連 HOME 一起換到暫存。全套測試沒跑（延後清單 #36），相關測試檔都通過。
@@ -452,3 +452,9 @@
 - 2026-12-23 21:4x 電腦主動叫醒 Duet 通了：Andy「做」→ SendMessage 找不到 Duet、電腦建排程接續 Duet 對話被伺服器拒絕（agent_routine_persist_pinned），照伺服器說的請 Duet 自建 pc-wake（trig_01YMucB9c84WP1zWUAKThRez，第 12 批）；21:33:49 電腦 RemoteTrigger run，Duet 21:34:50 bridge-say「pc-wake 叫醒成功」。0.72.4 寫進 core.md 與 channel 說明。測試用排程 pc-to-duet 叫醒測試及其雲端對話已用 Chrome 刪除。
 - 2026-12-24 02:3x 0.73.0（Andy：「這樣是治標不治本，應該要讓 bridge-home當你與duet還有雲端之間的橋樑，讓彼此隨時都知道現在其他claude在幹嘛才對吧」）：狀態改送完整原話與結論（各最多 600 字、去系統文字、遮疑似金鑰、被退回的回答不送）；bridge-home 收訊外掛 1.3.0 即時存 `state/bridge-recent.json`；hook 帶入【其他 Claude 現況（hook）】。同日 Andy「好，都做」：pc-inbox 停用（排程移除、對話刪除）、斷線的舊 bridge-home 刪除、bridge-home 排程改跑 `bridge-home\start.cmd`（`--continue` 接回同一個遠端對話，重啟 3 次 id 相同，不再留下離線的舊對話）。待驗證：真正重開機一次、雲端帶入現況。
 - 2026-12-24 02:4x 0.73.1：Duet 被問「電腦現在正在做甚麼?」答「不確定做完沒」→ 背景通知回合的結論漏送、對話名稱隨 cd 變，兩個都修。Andy 自己把 bridge-home 設成自動模式（start.cmd 加 `--permission-mode auto`），排程重啟驗證生效；「如果不會用到的話，就都刪掉」→ 刪 Stock-web 8 個舊分支、2 個舊 worktree、`as` 公鑰副本與 oracle 的 __pycache__。
+- 2026-12-24 0.74.0（claude-dev-system 頻道的雲端 Claude；Andy：「那4項都做…0.54改版之後…全都改善…解決token消耗變快的問題，也要確保新增的每項功能或工具都要保有原本的品質與功能」）：三份工作（逐版檢查、省 token、四項待辦）合併，明細見 CHANGELOG 0.74.0。
+  - 決定：檢查用的 Sonnet、判定標準、兩道關卡都不動，只減少請求次數和重複內容。`gate.py quick … && 指令` 只放行純 `&&` 串接，其餘照擋。只有 source 含 bridge 的 channel 訊息算自動，其他 channel（例如 telegram）可能是使用者本人，照舊當使用者的話。
+  - 電腦實查（bridge-home 回報）：08:04:36 開機，bridge-home 對話接回同一場；收訊外掛 08:05:25 啟動時網路沒通、之後沒重試，Duet 08:40、08:53 的訊息沒送進去 → 外掛 1.4.0 修。
+  - 測試限制：`tests/test_bridge.py` 的重連測試用本機假中繼，沒有在真的睡眠、開機情況下測。
+  - 待驗證（電腦）：①更新到 0.74.0 後 `claude plugin update bridge@cds-local`、重啟 bridge-home，下次重開機看外掛有沒有自己接上；②開著 VS Code 對話時更新，再跑 `gate.py vscode-setup`，不可出現「寫不進去」；③`CDS_WINDOW_TEST=1` 跑 `py -3 -m unittest tests.test_gui_window`；④真的 YouTube 自動字幕有沒有重複；⑤更新後實際 token 用量有沒有降。
+  - 待驗證（雲端）：新開的雲端對話有沒有帶入【其他 Claude 現況（hook）】。
