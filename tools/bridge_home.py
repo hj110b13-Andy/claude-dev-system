@@ -6,8 +6,10 @@ bridge-home 是電腦上一直開著的背景對話（工作排程「Claude brid
 對話越長，每一步都要整段重讀。這支把 start.cmd 原本直接跑的 claude 包起來看著它：
 
   py -3 bridge_home.py run -- --remote-control bridge-home --channels plugin:bridge@cds-local --permission-mode auto
-      start.cmd 改跑這行。啟動時接回記下的那場（--resume <id>；沒有記錄時照舊 --continue），之後每分鐘檢查一次，
-      條件全部符合才自己換新對話；換不成就接回原本那場。
+      start.cmd 改跑這行。啟動時接回記下的那場（--resume <id>；沒有記錄時照舊 --continue；30 秒內出錯結束就開新的，
+      等於原本 start.cmd 最後一行的備援，但仍在看守底下），之後每分鐘檢查一次，條件全部符合才自己換新對話；換不成就接回原本那場。
+      0.75.1：看守自己出錯不結束（記 log、換到一半出錯就接回舊的）；claude 出錯結束由看守重開（1 小時內最多 3 次）；
+      只有 Python 本身起不來才以非 0 結束，start.cmd 隔 60 秒重跑看守（最多 5 次），不再直接開一場沒人看守的 claude。
   py -3 bridge_home.py ready
       bridge-home 自己更新完 HANDOFF.md 後跑（hook 會在對話超過門檻時請它做）。沒有這一步就不換。
   py -3 bridge_home.py status
@@ -15,7 +17,8 @@ bridge-home 是電腦上一直開著的背景對話（工作排程「Claude brid
 
 換的條件（全部要符合）：沒關掉、對話 ≥ contextK 千 token、比這場開頭多 minGrowthK 千以上、交接在最後一則輸入之後寫好、
 對話紀錄 idleMinutes 分鐘沒動、最後一則是回答完（沒有在等工具、沒有在跑背景工作、最後一句不是問句）、
-5 小時用量 < maxUsagePct、距離上次換 ≥ minHoursBetween、今天換不到 maxPerDay 次、上次失敗後過了 failBackoffHours。
+5 小時用量 < maxUsagePct、7 天用量 < maxWeekUsagePct、距離上次換 ≥ minHoursBetween、今天換不到 maxPerDay 次、上次失敗後過了 failBackoffHours。
+換之前再等 SETTLE_SECONDS 秒：收訊外掛剛收到、還沒送進對話的訊息會讓收訊位置或對話紀錄變動，有變就這次不換（0.75.1）。
 設定：dispatch-config.json 的 bridgeSwap 段；環境變數 CDS_BRIDGE_SWAP=0 整個關掉（照舊只接回同一場，不換）。
 訊息不漏：換之前記下收訊外掛讀到哪一則（state/bridge-channel-last-id.txt），關掉舊的之後改回那個值，新的那場的外掛會從那裡補收。
 """
@@ -43,6 +46,7 @@ DEFAULTS = {
     "maxPerDay": 3,           # 自己定的：一天最多換幾次
     "failBackoffHours": 24,   # 自己定的：換失敗後這麼久不再自動換
     "maxUsagePct": 90,        # 自己定的：5 小時用量到這裡就不換（新對話可能連第一句都回不了）
+    "maxWeekUsagePct": 90,    # 0.75.1：7 天用量到這裡也不換（12/24 換的時候 7 天 99%，只看 5 小時沒擋到）；90 同 usage_guard 的 nearSevenDay
     "verifySeconds": 180,     # 新對話這麼久內要有回應，否則接回舊的
     "checkSeconds": 60,
     "askEveryMinutes": 30,    # hook 請它寫交接，同一場最多這麼久一次
@@ -51,6 +55,9 @@ DEFAULTS = {
 PROMPT = ("This is a new bridge-home session. The supervisor tools/bridge_home.py started it automatically because the old one got too long "
           "(Andy approved automatic swaps on 12/24). Read HANDOFF.md in this folder and take over its open items. "
           "Report in one or two sentences of Traditional Chinese that you have taken over; do not ask questions.")
+EARLY_EXIT_SECONDS = 30   # 0.75.1：啟動後這麼久內出錯結束＝接不回那場，改開新的（原本 start.cmd 最後一行 if errorlevel 1 做的事）
+SETTLE_SECONDS = 10       # 0.75.1：換之前等這麼久確認沒有剛收到、還沒送進對話的訊息
+MAX_RESTARTS = 3          # 0.75.1：claude 出錯結束，看守 1 小時內最多重開幾次
 HANDOFF_MIN_BYTES = 200
 READY_MAX_AGE = 15 * 60  # ready 時 HANDOFF.md 要是這麼久內改過的
 
@@ -288,9 +295,10 @@ def asks_question(text: str) -> bool:
     return t.endswith(("?", "？"))
 
 
-def usage_pct() -> float | None:
+def usage_pct(kind: str = "five_hour") -> float | None:
+    """usage.json 裡的用量（kind：five_hour 或 seven_day）；沒有或重置時間已過回 None。"""
     d = _read_json(os.path.join(state_dir(), "usage.json"))
-    v, reset = d.get("five_hour_pct"), _ts(d.get("five_hour_resets_at"))
+    v, reset = d.get(f"{kind}_pct"), _ts(d.get(f"{kind}_resets_at"))
     if v is None or (reset is not None and reset < time.time()):
         return None
     return float(v)
@@ -305,7 +313,8 @@ def handoff_ok(cwd: str) -> bool:
         return False
 
 
-def blockers(cfg: dict, st: dict, info: dict, cwd: str, now: float | None = None, usage: float | None = None) -> list[str]:
+def blockers(cfg: dict, st: dict, info: dict, cwd: str, now: float | None = None, usage: float | None = None,
+             week: float | None = None) -> list[str]:
     """還不能換的原因；空串列＝可以換。"""
     now = now or time.time()
     why = []
@@ -339,6 +348,8 @@ def blockers(cfg: dict, st: dict, info: dict, cwd: str, now: float | None = None
         why.append("最後一句是問句，在等 Andy 回答")
     if usage is not None and usage >= cfg["maxUsagePct"]:
         why.append(f"5 小時用量 {usage:.0f}%，到 {cfg['maxUsagePct']}% 就不換")
+    if week is not None and week >= cfg["maxWeekUsagePct"]:
+        why.append(f"7 天用量 {week:.0f}%，到 {cfg['maxWeekUsagePct']}% 就不換")
     swaps = [s.get("at", 0) for s in st.get("swaps", []) if isinstance(s, dict)]
     if swaps and now - max(swaps) < cfg["minHoursBetween"] * 3600:
         why.append(f"上次換不到 {cfg['minHoursBetween']} 小時")
@@ -365,6 +376,9 @@ def handoff_reason(payload: dict, now: float | None = None) -> str | None:
         return None
     if info.get("bg_running") or asks_question(info.get("last_text", "")):
         return None  # 還在做事或在等 Andy：下一輪再請它寫
+    week = usage_pct("seven_day")
+    if week is not None and week >= cfg["maxWeekUsagePct"]:
+        return None  # 0.75.1：7 天用量快滿時不會換（可能好幾天），不請它寫交接，省 token
     mk = _read_json(marker_path())
     if mk.get("at") and (not info.get("last_input_at") or mk["at"] >= info["last_input_at"]):
         return None
@@ -409,7 +423,7 @@ def cmd_status(cwd: str) -> int:
     print(json.dumps({"config": cfg, "current": sid, "remote": (info.get("remote_ids") or [None])[-1], "ctx": info.get("ctx"),
                       "previous": st.get("previous"), "swaps": st.get("swaps", [])[-5:], "last_fail": st.get("last_fail")},
                      ensure_ascii=False, indent=1))
-    why = blockers(cfg, st, info, cwd, usage=usage_pct())
+    why = blockers(cfg, st, info, cwd, usage=usage_pct(), week=usage_pct("seven_day"))
     print("可以換" if not why else "還不換：\n- " + "\n- ".join(why))
     return 0
 
@@ -464,10 +478,12 @@ class Ops:
                 continue
             try:
                 with open(f"/proc/{p}/cmdline", "rb") as f:
-                    cmd = f.read().replace(b"\0", b" ").decode("utf-8", "replace")
+                    argv = f.read().decode("utf-8", "replace").split("\0")
             except OSError:
                 continue
-            if key in cmd and "bridge_home.py" not in cmd:
+            # 看守自己（python bridge_home.py run -- --remote-control ...）不算；只看程式名，
+            # 新對話的開場提示裡也有 bridge_home.py 字樣（雲端實測：整行比對會把換到一半留下的那場漏掉）
+            if key in " ".join(argv) and not any(a.endswith("bridge_home.py") for a in argv[:2]):
                 out.append(int(p))
         return out
 
@@ -510,24 +526,74 @@ class Supervisor:
             self.ops.kill_tree(pid)
         self.ops.sleep(3)
 
-    def start(self) -> None:
-        st = load_state()
-        cur = st.get("current")
+    def _candidates(self) -> list[list[str]]:
+        """啟動順序：記下的那場（--resume）或資料夾最新那場（--continue），出錯再開新的（原本 start.cmd 最後一行）。"""
+        cur = load_state().get("current")
         if cur and os.path.exists(transcript(self.cwd, cur)):
-            self._start(["--resume", cur])
+            first = [["--resume", cur]]
         elif newest_session(self.cwd):
-            self._start(["--continue"])
+            first = [["--continue"]]
         else:
-            self._start([])
-        if not cur or not os.path.exists(transcript(self.cwd, cur)):
-            self._adopt_later = self.ops.now()
+            first = []
+        return first + [[]]
+
+    def _survives(self) -> bool:
+        """剛開的 claude 撐過 EARLY_EXIT_SECONDS；中途以非 0 結束回 False（0 結束照原本：看守跟著結束，不算接不回）。"""
+        t0 = self.ops.now()
+        while self.ops.now() - t0 < EARLY_EXIT_SECONDS:
+            self.ops.sleep(5)
+            code = self.child.poll()
+            if code is not None:
+                return code == 0
+        return True
+
+    def _launch(self) -> None:
+        cur = load_state().get("current")
+        cands = self._candidates()
+        for i, how in enumerate(cands):
+            self._start(how)
+            if i == len(cands) - 1 or self._survives():
+                break
+            log(f"{' '.join(how)} 啟動後馬上出錯結束（{self.child.poll()}），改開新的")
+        if not cur or how != ["--resume", cur]:
+            self._adopt_later = self.ops.now()  # 沒有接回記下的那場：之後把實際開的那場記成目前這場
+            self._adopt_new_only = how == []    # 開新的：只認這之後才有的對話紀錄（不要記成接不回的那場）
+
+    def _kill_strays(self) -> None:
+        """看守啟動或重開前：還開著的 bridge-home 都不在看守底下（看守被關掉留下的、舊版 start.cmd 開的），關掉，同時只留一個。"""
+        strays = [p for p in self.ops.instances(self.name) if self.child is None or p != self.child.pid]
+        for pid in strays:
+            log(f"還有沒人看守的 bridge-home 程序 {pid}，關掉")
+            self.ops.kill_tree(pid)
+        if strays:
+            self.ops.sleep(3)
+
+    def _recover_swap(self) -> bool:
+        """上次換到一半看守出錯或被關掉（state 還留著 swapping）：收訊位置改回換之前、目前這場改回舊的、算一次失敗。"""
+        st = load_state()
+        sw = st.pop("swapping", None)
+        if not isinstance(sw, dict):
+            return False
+        write_last_id(sw.get("keep_id"))
+        old = sw.get("old") or st.get("current")
+        st.update(current=old, last_fail_at=self.ops.now(), last_fail="換到一半看守出錯或被關掉")
+        save_state(st)
+        log(f"上次換到一半中斷，接回舊對話 {old}")
+        self.ops.notify(f"bridge-home 上次換新對話到一半中斷（看守出錯或被關掉），已接回原本那場 {old}；"
+                        f"{load_cfg(self.cwd)['failBackoffHours']} 小時內不再自動換。紀錄在 ~/.claude/state/bridge-home.log。", "msg")
+        return True
+
+    def start(self) -> None:
+        self._recover_swap()
+        self._kill_strays()
+        self._launch()
 
     def _adopt(self) -> None:
         """第一次用這支（還沒記下是哪一場）：把這個資料夾最新那場記成目前這場。"""
         t0 = getattr(self, "_adopt_later", None)
         if t0 is None:
             return
-        sid = newest_session(self.cwd)
+        sid = newest_session(self.cwd, after=(t0 - 1) if getattr(self, "_adopt_new_only", False) else None)
         if sid and self.ops.now() - t0 > 30:
             st = load_state()
             st["current"] = sid
@@ -547,7 +613,7 @@ class Supervisor:
         if not cur or not cfg["enabled"]:
             return True
         info = scan(transcript(self.cwd, cur), self.ops.now(), cfg["bgHoldMinutes"] * 60)
-        why = blockers(cfg, st, info, self.cwd, self.ops.now(), usage_pct())
+        why = blockers(cfg, st, info, self.cwd, self.ops.now(), usage_pct(), usage_pct("seven_day"))
         if not why:
             self.swap(cfg, st, info)
         return True
@@ -556,8 +622,18 @@ class Supervisor:
         old = st["current"]
         keep_id = read_last_id()  # 這之後才收到的訊息，舊的那場不算處理過：改回這個值讓新的那場補收
         old_remote = (info.get("remote_ids") or [None])[-1]
+        # 0.75.1：收訊外掛記下讀到哪一則之後約 1.5 秒才把訊息送進對話；這段時間對話紀錄看起來還是閒置，
+        # 這時換會把那則當成處理過而漏掉（雲端實測重現）。等一下再看：收訊位置或對話紀錄有變就這次不換。
+        self.ops.sleep(SETTLE_SECONDS)
+        try:
+            moved = os.path.getmtime(info.get("path") or "") != info.get("mtime")
+        except OSError:
+            moved = True
+        if moved or read_last_id() != keep_id:
+            log("準備換新對話時又收到訊息或對話有動，這次不換")
+            return
         log(f"開始換新對話：舊 {old}（{info.get('ctx'):,} token），收訊停在 {keep_id}")
-        st["swapping"] = {"at": self.ops.now(), "old": old}
+        st["swapping"] = {"at": self.ops.now(), "old": old, "keep_id": keep_id}  # 看守中途出錯或被關掉時，下次靠這筆接回舊的
         save_state(st)
         self._stop_all()
         write_last_id(keep_id)
@@ -601,13 +677,56 @@ class Supervisor:
         self.ops.notify(f"bridge-home 自動換新對話失敗（{reason}），已接回原本那場 {old_remote or old}；"
                         f"{cfg['failBackoffHours']} 小時內不再自動換。紀錄在 ~/.claude/state/bridge-home.log。", "msg")
 
+    def _alive(self) -> bool:
+        return self.child is not None and self.child.poll() is None
+
+    def restart(self) -> None:
+        """claude 出錯結束或看守換到一半出錯：關乾淨、接回目前這場（接不回開新的），一樣在看守底下。"""
+        if self._alive():
+            self.ops.kill_tree(self.child.pid)
+        self._recover_swap()
+        self._kill_strays()
+        self._launch()
+
     def run(self) -> int:
-        self.start()
-        while self.tick():
-            self.ops.sleep(load_cfg(self.cwd)["checkSeconds"])
-        code = self.child.poll() if self.child is not None else 1
-        log(f"claude 結束（{code}），看守也結束")
-        return code or 0
+        """0.75.1：看守自己出錯不結束；claude 出錯結束由看守重開（1 小時內最多 MAX_RESTARTS 次），只有 claude 正常結束（0）看守才結束。"""
+        restarts, errors = [], 0
+        try:
+            self.start()
+        except Exception as e:  # noqa: BLE001
+            log(f"啟動出錯：{e!r}")
+        while True:
+            try:
+                alive = self.tick()
+                errors = 0
+            except Exception as e:  # noqa: BLE001
+                errors += 1
+                log(f"看守檢查出錯（第 {errors} 次）：{e!r}")
+                if errors == 5:
+                    self.ops.notify("bridge-home 看守連續 5 次檢查出錯，這段時間不會自動換新對話，claude 照常在跑。"
+                                    "紀錄在 ~/.claude/state/bridge-home.log。", "msg")
+                alive = self._alive() and "swapping" not in load_state()  # 換到一半出錯：當成要重開，接回舊的
+            if alive:
+                self.ops.sleep(load_cfg(self.cwd)["checkSeconds"])
+                continue
+            code = self.child.poll() if self.child is not None else None
+            if code == 0 and "swapping" not in load_state():
+                log("claude 結束（0），看守也結束")
+                return 0
+            now = self.ops.now()
+            restarts = [t for t in restarts if now - t < 3600]
+            if len(restarts) >= MAX_RESTARTS:
+                log(f"claude 1 小時內出錯結束 {MAX_RESTARTS} 次，看守不再重開")
+                self.ops.notify(f"bridge-home 1 小時內出錯結束 {MAX_RESTARTS} 次，已停止重開（不留下沒人看守的對話）；"
+                                "重開機或重跑排程「Claude bridge channel」會再啟動。紀錄在 ~/.claude/state/bridge-home.log。", "msg")
+                return 0
+            restarts.append(now)
+            log(f"claude 結束（{code}），看守重新開（1 小時內第 {len(restarts)} 次）")
+            self.ops.sleep(10)
+            try:
+                self.restart()
+            except Exception as e:  # noqa: BLE001
+                log(f"重開出錯：{e!r}")
 
 
 def _single_instance():
@@ -650,9 +769,12 @@ def main(argv=None) -> int:
     lock = _single_instance()
     if lock is None:
         print("已經有一個 bridge-home 看守在跑")
-        return 1
+        return 0  # 0.75.1：不算出錯，start.cmd 不重跑、不另開 claude
     try:
         return Supervisor(extra, cwd).run()
+    except Exception as e:  # noqa: BLE001 — 0.75.1：真的意外才以 1 結束，start.cmd 隔 60 秒重跑看守
+        log(f"看守意外結束：{e!r}")
+        return 1
     finally:
         lock.close()
 

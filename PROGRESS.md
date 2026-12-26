@@ -461,3 +461,9 @@
 - 2026-12-24 0.75.0（claude-dev-system 頻道的雲端 Claude；Andy：「先手動換一次」→「要，重置後再做」）：bridge-home 自動換新對話，`tools/bridge_home.py`（run 看守／ready／status）＋ Stop hook【交接後換新對話（hook）】＋ dispatch-config `bridgeSwap`。只交 patch（/mnt/project-files/cds-auto-swap/），沒推 main、沒發版、沒動電腦。
   - 決定：換由看守程式做，不靠其他對話傳話；交接由 bridge-home 自己寫（hook 請它寫）；訊息不漏靠換之前記下收訊外掛讀到哪一則、關掉舊的後改回去；啟動改用 `--resume <記下的那場>`，失敗接回舊的後重開機也不會接到失敗的那場。
   - 待驗證（電腦）：①`taskkill /T` 會一起關掉收訊外掛；②PowerShell 查得到 `--remote-control bridge-home` 的程序；③`--resume <id>` 搭 `--remote-control` 是否沿用同一個遠端對話；④排程「Claude bridge channel」停止時看守與 claude 有沒有一起結束；⑤真的換一次：新對話讀交接、外掛只有一條連線、換的期間送的訊息有補到。
+  - 12/24 20:18 電腦實測換成功（46,864 vs 112,432 token、沒漏訊息、外掛一條）。還沒測到（①～④沒逐項記錄）：換失敗接回舊的、換到一半有訊息進來。
+- 2026-12-26 0.75.1（claude-dev-system 頻道的雲端 Claude；Andy 12/24：「可以，重置後再做」，12/26：「發布並安裝」「你可以用你的雲端電腦先測試看看嗎」）：補 0.75.0 兩個缺口，明細見 CHANGELOG 0.75.1。雲端用真的程序實測（claude 用假程式）10 種情況後發布；patch 與說明在 /mnt/project-files/cds-auto-swap/0.75.1/。
+  - 決定：7 天門檻 90 跟 usage_guard 的 nearSevenDay 一樣；原本 start.cmd 最後一行的「接不回就開新的」移進看守（仍在看守底下）；看守只有意外結束才回 1，start.cmd 改成重跑看守、不直接開 claude；claude 出錯結束看守重開，1 小時最多 3 次，避免無限重開；換之前等 10 秒（實測重現剛收到的訊息會漏）。
+  - 雲端實測過：7 天 95% 不換、降到 50% 換成功；`--resume` 出錯改開新的且記成目前這場；claude 一直出錯重開 3 次後停；正常結束不重開；看守被強制關掉後下次關掉留下的那場；換到一半出錯／看守被關掉都接回舊的、收訊位置不變；新對話沒回應接回舊的；換的時候送來的訊息由新對話收到；交接後剛收到的訊息不漏。
+  - 待做：電腦開機後更新 → start.cmd 從看守那行到結尾換掉（docs/cloud.md）→ 重開 bridge-home。
+  - 待驗證（電腦）：①真的 claude 的 `--resume` 接不回時 30 秒內改開新的；②工作排程（conhost --headless）下 start.cmd 的重跑（Windows CI 測了 cmd 直接跑；CI 的 conhost --headless 連一行 echo 都不跑，測不到）；③0.75.0 那兩項（換失敗退回、換到一半來訊息）在電腦上實際發生時的樣子。

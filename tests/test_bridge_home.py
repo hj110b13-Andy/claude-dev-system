@@ -78,11 +78,18 @@ class Base(unittest.TestCase):
         return self.write(sid, [user(t, "<channel source=\"bridge\" id=\"5\">hi</channel>"), asst(t + 10, 40000, "接手了。"),
                                 user(t + 100, "做事"), asst(t + 200, 170000, last_text), *extra], age)
 
-    def why(self, sid=OLD, usage=None, st=None):
+    def why(self, sid=OLD, usage=None, st=None, week=None):
         st = st if st is not None else {"current": sid}
         cfg = bh.load_cfg(str(self.cwd))
         info = bh.scan(str(self.pdir / f"{sid}.jsonl"), self.now, cfg["bgHoldMinutes"] * 60)
-        return bh.blockers(cfg, st, info, str(self.cwd), self.now, usage)
+        return bh.blockers(cfg, st, info, str(self.cwd), self.now, usage, week)
+
+    def usage_file(self, five=10, seven=99, reset_in=86400):
+        p = Path(bh.state_dir()) / "usage.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        at = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() + reset_in))
+        p.write_text(json.dumps({"five_hour_pct": five, "five_hour_resets_at": at, "seven_day_pct": seven, "seven_day_resets_at": at}),
+                     encoding="utf-8")
 
 
 class Conditions(Base):
@@ -171,6 +178,26 @@ class Conditions(Base):
         self.assertTrue(any("5 小時用量" in w for w in self.why(usage=95)))
         self.assertEqual(self.why(usage=50), [])
 
+    def test_week_usage_too_high(self):
+        """0.75.1：12/24 自動換時 7 天用量 99%，只看 5 小時沒擋到。"""
+        self.big()
+        self.ready()
+        self.assertTrue(any("7 天用量" in w for w in self.why(usage=50, week=95)))
+        self.assertEqual(self.why(usage=50, week=89), [])
+        self.usage_file(five=10, seven=99)
+        self.assertEqual((bh.usage_pct(), bh.usage_pct("seven_day")), (10.0, 99.0))
+        self.usage_file(five=10, seven=99, reset_in=-60)
+        self.assertIsNone(bh.usage_pct("seven_day"), "重置時間已過的舊數字不算")
+
+    def test_week_threshold_from_config(self):
+        self.big()
+        self.ready()
+        d = self.home / "claude-dev-system" / "config"
+        d.mkdir(parents=True)
+        (d / "dispatch-config.json").write_text(json.dumps({"bridgeSwap": {"maxWeekUsagePct": 98}}), encoding="utf-8")
+        self.assertEqual(self.why(week=95), [])
+        self.assertTrue(any("7 天用量" in w for w in self.why(week=98)))
+
     def test_no_flapping(self):
         self.big()
         self.ready()
@@ -236,6 +263,14 @@ class Hook(Base):
         self.write(OLD, [user(t, "x"), asst(t + 1, 90000)])
         self.assertIsNone(bh.handoff_reason(self.payload(), self.now), "還沒到門檻")
 
+    def test_no_handoff_ask_when_week_usage_full(self):
+        """0.75.1：7 天用量快滿時不會換（可能好幾天），不請它寫交接。"""
+        self.big()
+        self.usage_file(seven=99)
+        self.assertIsNone(bh.handoff_reason(self.payload(), self.now))
+        self.usage_file(seven=50)
+        self.assertIn("交接後換新對話", bh.handoff_reason(self.payload(), self.now))
+
     def test_usage_guard_stop_blocks_only_in_bridge_home(self):
         self.big()
         script = REPO / "hooks" / "usage_guard.py"
@@ -270,8 +305,9 @@ class FakeProc:
 
 
 class FakeOps:
-    def __init__(self, test, new_ok=True, new_dies=False):
+    def __init__(self, test, new_ok=True, new_dies=False, resume_dies=False, fresh_dies=False, on_sleep=None):
         self.t, self.test, self.new_ok, self.new_dies = test.now, test, new_ok, new_dies
+        self.resume_dies, self.fresh_dies, self.on_sleep = resume_dies, fresh_dies, on_sleep
         self.spawned, self.killed, self.notes, self.alive = [], [], [], []
 
     def now(self):
@@ -279,12 +315,17 @@ class FakeOps:
 
     def sleep(self, s):
         self.t += s
+        if self.on_sleep:
+            self.on_sleep(self)
 
     def spawn(self, args, cwd, env):
         self.test.assertEqual(env["CDS_BRIDGE_HOME"], "1")
         p = FakeProc(args)
         self.spawned.append(p)
         self.alive.append(p)
+        if ("--resume" in args and self.resume_dies) or (args[1:] == Swap.EXTRA and self.fresh_dies):
+            p.code = 1  # 接不回那場／開不起來：馬上出錯結束
+            self.alive.remove(p)
         if bh.PROMPT in args:
             if self.new_dies:
                 p.code = 1
@@ -363,6 +404,27 @@ class Swap(Base):
         self.assertTrue(s.tick())
         self.assertEqual(len(ops.spawned), 2)
 
+    def test_message_just_received_postpones_swap(self):
+        """0.75.1 雲端實測重現：外掛記下讀到哪一則、還沒送進對話（約 1.5 秒）就換，那則會漏掉。換之前等一下，有變就這次不換。"""
+        self.big()
+        self.ready()
+        Path(bh.last_id_path()).write_text("800", encoding="utf-8")
+        ops = FakeOps(self)
+        s = self.sup(ops)
+        n = len(ops.spawned)
+
+        def arrives(o):  # 等的這段時間收訊外掛又讀到一則
+            if bh.read_last_id() == "800":
+                Path(bh.last_id_path()).write_text("801", encoding="utf-8")
+        ops.on_sleep = arrives
+        self.assertTrue(s.tick())
+        self.assertEqual(len(ops.spawned), n, "這次不換、舊的那場沒關")
+        self.assertEqual(bh.read_last_id(), "801")
+        self.assertNotIn("swapping", bh.load_state())
+        ops.on_sleep = None
+        s.tick()  # 下一次檢查沒有新動靜就照常換
+        self.assertEqual(ops.spawned[-1].args, ["claude", bh.PROMPT] + self.EXTRA)
+
     def test_swap_failure_resumes_old(self):
         self.big()
         self.ready()
@@ -406,6 +468,144 @@ class Swap(Base):
         ops.spawned[0].code = 0
         self.assertFalse(s.tick())
         self.assertEqual(len(ops.spawned), 1, "claude 自己結束不重開（跟原本 start.cmd 一樣）")
+
+
+class Recover(Swap):
+    """0.75.1：看守出錯不留下沒人看守的對話。原本 start.cmd 最後一行 `if errorlevel 1 claude.exe ...` 會在看守出錯結束時另開一場不會自動換的。"""
+
+    def runner(self, ops, after=None):
+        """跑 run()；after(ops) 在每次 sleep 後呼叫，用來讓 claude 結束。防無窮迴圈：假時間過 2 天就讓目前的 claude 正常結束。"""
+        start = ops.t
+
+        def hook(o):
+            if after:
+                after(o)
+            if o.t - start > 2 * 86400:
+                for p in o.alive:
+                    p.code = 0
+                o.alive = []
+        ops.on_sleep = hook
+        s = bh.Supervisor(self.EXTRA, str(self.cwd), ops, claude="claude")
+        return s, s.run()
+
+    def test_resume_fails_opens_new_session_still_supervised(self):
+        self.big()
+        bh.save_state({"current": OLD, "first_ctx": 40000})
+        ops = FakeOps(self, resume_dies=True)
+        s = bh.Supervisor(self.EXTRA, str(self.cwd), ops, claude="claude")
+        s.start()
+        self.assertEqual([p.args for p in ops.spawned], [["claude", "--resume", OLD] + self.EXTRA, ["claude"] + self.EXTRA])
+        self.assertEqual(len(ops.alive), 1)
+        ops.t += 60
+        s.tick()
+        self.assertEqual(bh.load_state()["current"], OLD, "新的那場還沒有紀錄：不要記成別場，等它有紀錄")
+        self.write(NEW, [user(ops.t, "hi"), asst(ops.t + 1, 30000)], age=0)
+        os.utime(self.pdir / f"{NEW}.jsonl", (ops.t + 1, ops.t + 1))
+        s.tick()
+        self.assertEqual(bh.load_state()["current"], NEW)
+
+    def test_claude_error_exit_is_restarted_then_gives_up(self):
+        self.big()
+        bh.save_state({"current": OLD, "first_ctx": 40000})
+        ops = FakeOps(self)
+
+        def crash_after_a_while(o):
+            for p in o.alive:
+                if o.t - getattr(p, "born", o.t) > 600:
+                    p.code = 1
+            o.alive = [p for p in o.alive if p.code is None]
+            for p in o.alive:
+                p.born = getattr(p, "born", o.t)
+        s, code = self.runner(ops, crash_after_a_while)
+        self.assertEqual(code, 0, "放棄重開也回 0：start.cmd 不再另開沒人看守的 claude")
+        self.assertEqual(len(ops.spawned), 1 + bh.MAX_RESTARTS)
+        self.assertTrue(all(p.args[:3] == ["claude", "--resume", OLD] for p in ops.spawned))
+        self.assertEqual(ops.notes[-1][0], "msg")
+        self.assertIn("停止重開", ops.notes[-1][1])
+
+    def test_clean_exit_ends_without_restart(self):
+        self.big()
+        bh.save_state({"current": OLD, "first_ctx": 40000})
+        ops = FakeOps(self)
+
+        def quit_later(o):
+            if o.t - self.now > 3600:
+                for p in o.alive:
+                    p.code = 0
+                o.alive = []
+        s, code = self.runner(ops, quit_later)
+        self.assertEqual((code, len(ops.spawned)), (0, 1))
+
+    def test_check_error_keeps_watching(self):
+        self.big()
+        bh.save_state({"current": OLD, "first_ctx": 40000})
+        ops = FakeOps(self)
+
+        def quit_later(o):
+            if o.t - self.now > 3600:
+                for p in o.alive:
+                    p.code = 0
+                o.alive = []
+        with mock.patch.object(bh, "blockers", side_effect=RuntimeError("壞掉")):
+            s, code = self.runner(ops, quit_later)
+        self.assertEqual((code, len(ops.spawned), ops.killed), (0, 1, []), "檢查出錯：claude 照跑，看守不結束")
+        self.assertIn("看守檢查出錯", Path(bh.log_path()).read_text(encoding="utf-8"))
+        self.assertTrue(any("連續 5 次" in t for _, t in ops.notes))
+
+    def test_error_mid_swap_resumes_old(self):
+        self.big()
+        self.ready()
+        Path(bh.last_id_path()).write_text("900", encoding="utf-8")
+        bh.save_state({"current": OLD, "first_ctx": 40000})
+        ops = FakeOps(self)
+        real_spawn = ops.spawn
+
+        def spawn(args, cwd, env):
+            if bh.PROMPT in args:
+                Path(bh.last_id_path()).write_text("905", encoding="utf-8")
+                raise OSError("開不起來")
+            return real_spawn(args, cwd, env)
+        ops.spawn = spawn
+
+        def quit_later(o):
+            if o.t - self.now > 3 * 3600:
+                for p in o.alive:
+                    p.code = 0
+                o.alive = []
+        s, code = self.runner(ops, quit_later)
+        self.assertEqual([p.args[:3] for p in ops.spawned], [["claude", "--resume", OLD]] * 2)
+        st = bh.load_state()
+        self.assertNotIn("swapping", st)
+        self.assertEqual(st["current"], OLD)
+        self.assertIn("換到一半", st["last_fail"])
+        self.assertEqual(Path(bh.last_id_path()).read_text(encoding="utf-8"), "900", "收訊位置改回換之前")
+        self.assertEqual(code, 0)
+
+    def test_watcher_killed_mid_swap_recovers_on_next_start(self):
+        self.big()
+        Path(bh.state_dir()).mkdir(parents=True, exist_ok=True)
+        Path(bh.last_id_path()).write_text("805", encoding="utf-8")
+        bh.save_state({"current": OLD, "first_ctx": 40000, "swapping": {"at": self.now - 60, "old": OLD, "keep_id": "800"}})
+        ops = FakeOps(self)
+        stray = FakeProc(["claude", bh.PROMPT] + self.EXTRA)  # 被關掉的看守留下的新對話
+        ops.alive.append(stray)
+        s = bh.Supervisor(self.EXTRA, str(self.cwd), ops, claude="claude")
+        s.start()
+        self.assertIn(stray.pid, ops.killed, "沒人看守的 bridge-home 關掉，同時只留一個")
+        self.assertEqual(ops.spawned[-1].args, ["claude", "--resume", OLD] + self.EXTRA)
+        self.assertEqual(len(ops.alive), 1)
+        st = bh.load_state()
+        self.assertNotIn("swapping", st)
+        self.assertTrue(st["last_fail_at"])
+        self.assertEqual(Path(bh.last_id_path()).read_text(encoding="utf-8"), "800")
+        self.assertEqual(ops.notes[-1][0], "msg")
+
+    def test_main_exit_codes(self):
+        with mock.patch.object(bh, "_single_instance", return_value=None), mock.patch("sys.stdout"):
+            self.assertEqual(bh.main(["run", "--"] + self.EXTRA), 0, "已有看守在跑：不算出錯，start.cmd 不重跑")
+        with mock.patch.object(bh.Supervisor, "run", side_effect=RuntimeError("壞掉")):
+            self.assertEqual(bh.main(["run", "--"] + self.EXTRA), 1, "真的意外：start.cmd 隔 60 秒重跑看守")
+        self.assertIn("看守意外結束", Path(bh.log_path()).read_text(encoding="utf-8"))
 
 
 class Misc(unittest.TestCase):

@@ -119,7 +119,7 @@
     "remindDays": 7
   },
   "bridgeSwap": {
-    "$說明": "0.75.0 bridge-home 自動換新對話（tools/bridge_home.py run 看守）：對話 ≥ contextK 千 token、交接寫好（ready）、閒置 idleMinutes 分鐘、沒在等工具／背景工作／Andy 回答時，關掉舊的、開新的讀 HANDOFF.md 接手；失敗接回舊的。enabled=false 或環境變數 CDS_BRIDGE_SWAP=0 關掉。",
+    "$說明": "0.75.0 bridge-home 自動換新對話（tools/bridge_home.py run 看守）：對話 ≥ contextK 千 token、交接寫好（ready）、閒置 idleMinutes 分鐘、沒在等工具／背景工作／Andy 回答時，關掉舊的、開新的讀 HANDOFF.md 接手；失敗接回舊的。5 小時用量 ≥ maxUsagePct 或 7 天用量 ≥ maxWeekUsagePct（0.75.1）不換。enabled=false 或環境變數 CDS_BRIDGE_SWAP=0 關掉。",
     "enabled": true,
     "contextK": 150,
     "minGrowthK": 50,
@@ -128,6 +128,7 @@
     "maxPerDay": 3,
     "failBackoffHours": 24,
     "maxUsagePct": 90,
+    "maxWeekUsagePct": 90,
     "verifySeconds": 180
   }
 }

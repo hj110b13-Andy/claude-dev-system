@@ -2,6 +2,17 @@
 
 格式：語意化版本（主.次.修）。主版號變動＝manifest 或設定結構不相容；次版號＝新增規則／skill／工具；修訂號＝修正。
 
+## 0.75.1（2026-12-26）
+
+使用者 12/24：「可以，重置後再做」（雲端回報 0.75.0 兩個缺口：自動換不看 7 天用量；看守出錯時 start.cmd 最後一行會開一場不會自動換的 bridge-home）。
+
+bridge-home 自動換新對話補兩個缺口（`tools/bridge_home.py`，`tests/test_bridge_home.py` 新增 18 項）
+- 7 天用量：`bridgeSwap.maxWeekUsagePct`（預設 90，同 usage_guard 的 nearSevenDay）。7 天用量到了就不換，hook 也不請它寫交接（可能好幾天都不會換，省 token）；重置時間已過的舊數字不算。12/24 20:18 實際換的時候 7 天 99%，0.75.0 只看 5 小時沒擋到。
+- 看守出錯不留下沒人看守的對話：檢查出錯記 log 照常看守（連續 5 次送一則訊息）；換到一半出錯或看守被關掉，下次（或當場）把收訊位置改回換之前、接回舊的那場、算一次失敗；`--resume` 30 秒內出錯結束改開新的（原本 start.cmd 最後一行做的事，移進看守裡）；claude 出錯結束由看守重開，1 小時內最多 3 次，之後停下並送訊息；啟動前先關掉不在看守底下的 bridge-home，同時只留一個。
+- 結束碼：已有看守在跑、claude 正常結束、放棄重開都回 0；只有看守意外結束回 1。`start.cmd` 最後一行改成隔 60 秒重跑看守（最多 5 次），不再直接開 claude（要在電腦上改，寫法見 docs/cloud.md）。
+- 雲端真的程序實測（使用者 12/26：「你可以用你的雲端電腦先測試看看嗎」；claude 用假程式代替）找到兩個問題並修好：①收訊外掛記下讀到哪一則後約 1.5 秒才把訊息送進對話，這段時間剛好換會漏掉那則：換之前等 10 秒，收訊位置或對話紀錄有變就這次不換；②Linux 找 bridge-home 程序時把開場提示裡有 bridge_home.py 字樣的那場漏掉（Windows 照程式名找，不受影響）：只看程式名。`tests/test_bridge_home_real.py` 開真的程序測：Windows 的 PowerShell 查程序、taskkill /T、docs/cloud.md 的 start.cmd 重跑段（cmd；conhost --headless 在 GitHub 的 Windows 機器上連一行 echo 都不跑，跳過，要在電腦上看）。
+- 還要在電腦實測：真的 claude 的 `--resume` 接不回時改開新的、工作排程下的 start.cmd。
+
 ## 0.75.0（2026-12-24）
 
 使用者：「先手動換一次」（bridge-home 14:45 手動換成功，每步重讀約 21.9 萬 → 4.6 萬 token）→「要，重置後再做」（雲端提議：閒置且超過 15 萬 token 時才換）。
