@@ -38,7 +38,8 @@
 
 ## 待驗證
 
-- 新開的雲端對話有沒有帶入【其他 Claude 現況（hook）】（0.73.0）。
+- 新開的雲端對話掛好 secrets 後，同一輪有沒有帶入【其他 Claude 現況（hook）】（0.75.2 修正；12/27 實測 0.75.1：沒掛 secrets，第一則訊息沒帶入）。
+- 影片 5--BfvwPlBA 用 yt-dlp 路線重抓，12:10 的「the fourth element」兩次都在（0.75.2 修正，雲端連不到 YouTube）。
 - 設定視窗測試在 Windows 上跑一次：設 `CDS_WINDOW_TEST=1` 後執行 `python -m unittest tests.test_gui_window`（目前只在 Linux 虛擬螢幕跑過）。
 - 自動字幕去重複用真的 YouTube 影片對一次（這次的環境連不到 YouTube）。
 - 電腦開機時網路還沒通，收訊外掛 1.4.0 會不會自己接上（0.74.0 修；目前只用本機假中繼測過。12/24 重開機時舊版沒接上）。

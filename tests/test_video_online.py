@@ -152,6 +152,15 @@ class VttParse(Base):
         self.assertEqual([t for _s, _e, t in got], ["我不知道", "知道", "- 好 - 走吧", "知道"], "短句、隔一段時間重講的句子都要留")
         self.assertEqual(got[0][:2], (1.0, 2.0), "沒有小時的時間格式")
 
+    def test_phrase_spoken_twice_in_a_row_is_kept(self):
+        """影片 5--BfvwPlBA 12:10 連講兩次「the fourth element」，第二次是下一句的開頭，原本被當成逐字長出來併掉。"""
+        def vtt(second):
+            return ("WEBVTT\n\n12:08.000 --> 12:10.000\nand that is\n \n\n12:10.000 --> 12:12.000\nand that is\nthe<12:10.500><c> fourth element</c>\n\n"
+                    f"12:12.000 --> 12:12.010\nthe fourth element\n \n\n12:12.010 --> 12:14.000\nthe fourth element\n{second}\n\n"
+                    f"12:14.000 --> 12:14.010\n{second}\n \n")
+        for second in ("the fourth element is", "the fourth element"):
+            self.assertEqual([t for _s, _e, t in video._vtt_parse(vtt(second))], ["and that is", "the fourth element", second])
+
     def test_not_vtt_or_empty(self):
         self.assertEqual(video._vtt_parse("WEBVTT\n\n"), [])
         self.assertEqual(video._vtt_parse('{"events": []}'), [])

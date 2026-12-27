@@ -1190,6 +1190,22 @@ def bridge_peers_msg(payload, now=None):
         return None
 
 
+def bridge_peers_late(payload, now=None):
+    """雲端開新對話選了專案時沒掛 secrets，第一則訊息讀不到權杖、現況帶不進來（12/27 雲端實測）。Claude 掛好再跑開工腳本後，
+    腳本會存好 BRIDGE_FEED；這場還沒帶入過就在同一輪的下一次工具呼叫補上，不用等使用者下一則訊息。每場一次。"""
+    if os.environ.get("CLAUDE_CODE_REMOTE", "").lower() != "true":
+        return None
+    now = now or time.time()
+    try:
+        if now - os.path.getmtime(BRIDGE_FEED) >= BRIDGE_FEED_FRESH:  # 太舊：這裡不連網，等下一則訊息再抓
+            return None
+    except OSError:
+        return None
+    if str(payload.get("session_id") or "") in _load_json_state(BRIDGE_SEEN_STATE):
+        return None
+    return bridge_peers_msg(payload, now)
+
+
 def bridge_status(payload, phase):
     """0.72.0：每場對話自動在共用訊息管道記一筆「現在在做什麼」（kind=status，不叫醒任何 Claude、不耗 token）。
     使用者 12/23：「雲端、duet、電腦三者都要」「所以你隨時都知道本機在幹嘛嗎?」——Duet 被問或開工前查 /bridge/recent 就是當下狀況。
@@ -3167,6 +3183,10 @@ def main():
     if event == "UserPromptSubmit":
         bridge_status(payload, "start")  # 0.72.0：共用訊息自動狀態
         pm = bridge_peers_msg(payload, now)  # 0.73.0：帶入其他 Claude 的新動態
+        if pm:
+            msgs.append(pm)
+    if event == "PostToolUse":
+        pm = bridge_peers_late(payload, now)  # 雲端第一則訊息時還沒掛 secrets 的補帶
         if pm:
             msgs.append(pm)
     if event in ("UserPromptSubmit", "PostToolUse"):

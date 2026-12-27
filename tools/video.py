@@ -601,7 +601,7 @@ def _vtt_parse(text: str) -> list[tuple[float, float, str]]:
     for s, e, lines in _vtt_cues(text):
         if not lines:
             continue
-        fresh = lines
+        fresh, k = lines, 0
         if s <= shown_end + 0.05:
             k = next((n for n in range(min(len(shown), len(lines)), 0, -1) if shown[-n:] == lines[:n]), 0)
             fresh = lines[k:]
@@ -610,8 +610,9 @@ def _vtt_parse(text: str) -> list[tuple[float, float, str]]:
         t = " ".join(fresh)
         if not t:
             continue
-        # 逐字長出來的字幕（hello → hello world）：併成最後完整的那句
-        if out and touching and t.startswith(out[-1][2]) and (overlap or len(out[-1][2]) >= 8):
+        # 逐字長出來的字幕（hello → hello world）：併成最後完整的那句。上一句還留在上面那行（k>0）就是另外講的一句，
+        # 不併（影片 5--BfvwPlBA 12:10 連講兩次 the fourth element 被併成一次）
+        if out and touching and not k and t.startswith(out[-1][2]) and (overlap or len(out[-1][2]) >= 8):
             out[-1] = (out[-1][0], e, t)
             continue
         out.append((s, e, t))

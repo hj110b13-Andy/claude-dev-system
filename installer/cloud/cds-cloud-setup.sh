@@ -100,6 +100,14 @@ if not any(h.get("command") == cmd for m in ss for h in m.get("hooks", [])):
 EOF
 }
 
+fetch_peers() {  # 有權杖了就把其他 Claude 的現況抓好，hook 直接帶進對話（只存檔不印）；原本第一則訊息時沒掛 secrets 就一直帶不進來（12/27 雲端實測）
+  on CDS_BRIDGE_STATUS || return 0
+  local b="$CH/claude-dev-system/tools/bridge.py"
+  [ -f "$b" ] || return 0
+  if CLAUDE_CONFIG_DIR="$CH" "$PY" "$b" recent 100 --save >>"$LOG" 2>&1; then say "已抓其他 Claude 現況"
+  else rm -f "$CH/state/bridge-try.json"; say "抓不到其他 Claude 現況，下一則訊息由 hook 再試"; fi
+}
+
 fetch_keys() {  # 這場對話有掛私人 secrets repo 才拿得到；只合併 keys／keyMode，不印值
   command -v gh >/dev/null 2>&1 || return 0
   local t; t="$(mktemp)"
@@ -117,11 +125,11 @@ with os.fdopen(fd, "w", encoding="utf-8") as f:
     json.dump(d, f, ensure_ascii=False, indent=2)
 os.replace(dst + ".part", dst)
 EOF
-    then say "金鑰已從 secrets 合併"; else say "secrets 的 local.json 讀不懂，略過"; fi
+    then say "金鑰已從 secrets 合併"; fetch_peers; else say "secrets 的 local.json 讀不懂，略過"; fi
   else
     say "讀不到 secrets（這場對話沒掛 secrets repo），金鑰略過"
     # 2026-12-22 雲端實測：開新對話時選了專案，環境設定的「存放庫」（secrets）不會一起掛上 → 交給 Claude 自己掛（SessionStart 輸出會進對話）
-    echo "【雲端金鑰（hook）】這場對話沒掛 hj110b13-Andy/secrets：先用 add_repo 掛上它，再跑 bash $CH/cds-cloud-setup.sh start（金鑰與用量門檻才會和電腦相同）；不印任何金鑰值。"
+    echo "【雲端金鑰（hook）】這場對話沒掛 hj110b13-Andy/secrets：先用 add_repo 掛上它，再跑 bash $CH/cds-cloud-setup.sh start（金鑰、用量門檻才會和電腦相同，也才帶得進其他 Claude 的現況）；不印任何金鑰值。"
   fi
   # 電腦的 dispatch-config.json（用量門檻、派工表、各功能設定）：放在 secrets 的同一個資料夾，雲端照抄，和電腦相同
   if gh api -H "Accept: application/vnd.github.raw" "repos/hj110b13-Andy/secrets/contents/claude-dev-system/dispatch-config.json" >"$t" 2>/dev/null \
